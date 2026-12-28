@@ -251,7 +251,7 @@ function App() {
     return <center>tetsu {err}</center>;
   const logo = (
     <strong className="logo row">
-      <Brand /> <Label>КАНБАН</Label>
+      <Brand />
     </strong>
   );
   if (!me || me.mustChange)
