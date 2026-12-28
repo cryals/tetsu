@@ -1,0 +1,4 @@
+interface:
+  display_name: "tetsu · HTTP API"
+  short_description: "Подключение к tetsu, проверка ключа и запросы к HTTP API"
+  default_prompt: "Используй $tetsu-api, проверь мой доступ и перечисли пространства."

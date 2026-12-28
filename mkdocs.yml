@@ -1,0 +1,57 @@
+site_name: tetsu
+site_description: Канбан для команды. Установка, права, HTTP API и навыки для ИИ.
+site_url: https://cryals.github.io/tatsu/
+repo_url: https://github.com/cryals/tatsu
+repo_name: cryals/tatsu
+copyright: © 2026 AL-S
+theme:
+  name: material
+  language: ru
+  logo: assets/tetsu-icon.svg
+  favicon: assets/favicon.svg
+  font: false
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      toggle:
+        icon: material/weather-night
+        name: Тёмная тема
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Светлая тема
+extra_css:
+  - assets/theme.css
+plugins:
+  - search:
+      lang: [ru, en]
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+nav:
+  - Начало работы: index.md
+  - Установка: deployment.md
+  - Доски и задачи: guide.md
+  - HTTP API:
+      - api/index.md
+      - Вход и ключи: api/auth.md
+      - Доски и теги: api/board.md
+      - Задачи и комментарии: api/tasks.md
+      - Аккаунты и права: api/users.md
+      - Журнал и откат: api/audit.md
+      - Пример интеграции: api/example.md
+  - Навыки для ИИ: skills.md

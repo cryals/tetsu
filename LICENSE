@@ -1,0 +1,25 @@
+SPDX-License-Identifier: LicenseRef-Proprietary
+
+TETSU SOFTWARE LICENSE
+Copyright © 2026 AL-S. All rights reserved.
+
+This notice covers the original Tetsu software, documentation, branding,
+configuration and agent skills. Publication of source code does not grant
+a general license to use it.
+
+Except as permitted by applicable law or the terms of the hosting platform,
+prior written permission from AL-S is required to copy, modify, distribute,
+sublicense, deploy, host, sell or otherwise use these materials, in whole
+or in part, including in derivative works. Permission for one deployment
+does not extend to other deployments.
+
+Users granted access to an authorized instance may interact with that
+instance through its interface and API under the applicable user agreement.
+This access does not confer any rights to the underlying software.
+Users retain their rights in the content they submit.
+
+Third-party code and assets remain under their own licenses. In particular,
+the included Space Web Kit components are covered by kit/LICENSE.
+Nothing in this notice restricts rights granted under those licenses.
+
+For written permission, contact AL-S at als@stopco.ru.

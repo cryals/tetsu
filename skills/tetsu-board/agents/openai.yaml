@@ -1,0 +1,4 @@
+interface:
+  display_name: "tetsu · Доски"
+  short_description: "Настройка пространств, колонок и тегов tetsu"
+  default_prompt: "Используй $tetsu-board, предложи порядок колонок для проекта сайта."

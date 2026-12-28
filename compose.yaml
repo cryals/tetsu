@@ -1,0 +1,38 @@
+services:
+  board:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${BOARD_PORT:-3000}:3000"
+    environment:
+      MYSQL_HOST: db
+      MYSQL_USER: board
+      MYSQL_DATABASE: board
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
+      TRUST_PROXY: "1"
+      SECURE_COOKIE: "true"
+    volumes:
+      - queue:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    stop_grace_period: 30s
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: board
+      MYSQL_USER: board
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -uboard board -e 'SELECT 1' > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+volumes:
+  queue:
+  mysql:

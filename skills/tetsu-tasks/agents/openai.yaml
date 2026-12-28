@@ -1,0 +1,4 @@
+interface:
+  display_name: "tetsu · Задачи"
+  short_description: "Поиск, создание, назначение и перенос задач tetsu"
+  default_prompt: "Используй $tetsu-tasks, покажи мои просроченные задачи по проектам."

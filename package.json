@@ -1,0 +1,57 @@
+{
+  "name": "tetsu",
+  "version": "1.0.0",
+  "description": "Командный канбан с пространствами, журналом действий и HTTP API",
+  "main": "server.ts",
+  "scripts": {
+    "test": "node --test",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server.ts",
+    "demo": "node server.ts --demo",
+    "check": "tsc --noEmit",
+    "docs:build": "python -m mkdocs build --strict",
+    "docs:serve": "python -m mkdocs serve",
+    "release:check": "npm run build && npm test && npm run docs:build"
+  },
+  "keywords": [],
+  "author": "AL-S <als@stopco.ru>",
+  "license": "LicenseRef-Proprietary",
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "katex": "^0.19.4",
+    "material-symbols": "^0.51.0",
+    "mysql2": "^3.27.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "sass": "^1.109.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cryals/tatsu.git"
+  },
+  "overrides": {
+    "katex": "$katex"
+  }
+}

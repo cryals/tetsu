@@ -1,0 +1,4 @@
+interface:
+  display_name: "tetsu · Журнал"
+  short_description: "Анализ истории tetsu и контролируемый откат действий"
+  default_prompt: "Используй $tetsu-audit, покажи изменения срока задачи без отката."
