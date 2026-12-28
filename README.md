@@ -8,18 +8,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cryals/tatsu/actions/workflows/checks.yml"><img alt="Проверки" src="https://img.shields.io/github/actions/workflow/status/cryals/tatsu/checks.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;labelColor=1e232f"></a>
-  <a href="https://cryals.github.io/tatsu/"><img src="https://img.shields.io/badge/DOCS-MkDocs-465178?style=flat-square&amp;labelColor=1e232f" alt="MkDocs"></a>
+  <a href="https://github.com/cryals/tetsu/actions/workflows/checks.yml"><img alt="Проверки" src="https://img.shields.io/github/actions/workflow/status/cryals/tetsu/checks.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;labelColor=1e232f"></a>
+  <a href="https://cryals.github.io/tetsu/"><img src="https://img.shields.io/badge/DOCS-MkDocs-465178?style=flat-square&amp;labelColor=1e232f" alt="MkDocs"></a>
   <img src="https://img.shields.io/badge/NODE-24-367a44?style=flat-square&amp;labelColor=1e232f" alt="Node.js 24">
   <img src="https://img.shields.io/badge/MySQL-8.4-386073?style=flat-square&amp;labelColor=1e232f" alt="MySQL 8.4">
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-Proprietary-a88b5e?style=flat-square&amp;labelColor=1e232f" alt="Proprietary"></a>
 </p>
 
 <p align="center">
-  <a href="https://cryals.github.io/tatsu/">Документация</a> ·
-  <a href="https://cryals.github.io/tatsu/deployment/">Установка</a> ·
-  <a href="https://cryals.github.io/tatsu/api/">HTTP API</a> ·
-  <a href="https://cryals.github.io/tatsu/skills/">Навыки для ИИ</a>
+  <a href="https://cryals.github.io/tetsu/">Документация</a> ·
+  <a href="https://cryals.github.io/tetsu/deployment/">Установка</a> ·
+  <a href="https://cryals.github.io/tetsu/api/">HTTP API</a> ·
+  <a href="https://cryals.github.io/tetsu/skills/">Навыки для ИИ</a>
 </p>
 
 ---
@@ -41,8 +41,8 @@
 Для запуска нужна Node.js 24 и [разрешение на использование](LICENSE). Демо использует отдельное хранилище SQLite и включённый автоматический вход администратора. Оно доступно только на локальном компьютере.
 
 ```bash
-git clone https://github.com/cryals/tatsu.git
-cd tatsu
+git clone https://github.com/cryals/tetsu.git
+cd tetsu
 npm ci
 npm run build
 npm run demo
@@ -63,7 +63,7 @@ python -m pip install -r requirements-docs.txt
 npm run docs:serve
 ```
 
-Исходники документации хранятся в [docs](docs/). GitHub Actions проверяет сборку MkDocs и публикует изменения из main на [GitHub Pages](https://cryals.github.io/tatsu/). Сайт приложения обслуживает публичные страницы `/privacy` и `/terms`.
+Исходники документации хранятся в [docs](docs/). GitHub Actions проверяет сборку MkDocs и публикует изменения из main на [GitHub Pages](https://cryals.github.io/tetsu/). Сайт приложения обслуживает публичные страницы `/privacy` и `/terms`.
 
 ## Лицензия
 
