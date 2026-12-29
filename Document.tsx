@@ -1,6 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
-import { EditorState } from "@codemirror/state";
-import { EditorView, keymap, placeholder } from "@codemirror/view";
+import { EditorState, type Range } from "@codemirror/state";
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  keymap,
+  placeholder,
+  type DecorationSet,
+  type ViewUpdate,
+} from "@codemirror/view";
+import {
+  acceptCompletion,
+  autocompletion,
+  type CompletionContext,
+  type CompletionResult,
+} from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
 import { GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
@@ -14,6 +28,15 @@ import {
 } from "@codemirror/commands";
 import { searchKeymap, openSearchPanel } from "@codemirror/search";
 import { tools, Description } from "./Markdown";
+import {
+  isHttpUrl,
+  isLinkTarget,
+  isWikiLink,
+  parseWiki,
+  resolveWiki,
+  searchWikiFiles,
+  useFileLinks,
+} from "./fileLinks";
 import { Button } from "./kit/components/button";
 import { Input, Textarea } from "./kit/components/forms";
 import { Comment } from "./kit/components/content";
@@ -60,7 +83,11 @@ const phrases = EditorState.phrases.of({
 });
 type Props = { file: WorkspaceFile; me: User; users: User[]; api: Api };
 type Mode = "source" | "split" | "preview";
+const wikiPattern = /\[\[([^\[\]\n]+)\]\]/g;
 export default function Document({ file, me, users, api }: Props) {
+  const links = useFileLinks();
+  const linksRef = useRef(links);
+  linksRef.current = links;
   const writable = file.role === "edit" || file.role === "owner";
   const commentable = writable || file.role === "comment";
   const [mode, setMode] = useState<Mode>(writable ? "source" : "preview"),
@@ -96,6 +123,82 @@ export default function Document({ file, me, users, api }: Props) {
     });
   }
   useEffect(() => {
+    const wikiDecorations = (view: EditorView) => {
+      const ranges: Range<Decoration>[] = [];
+      const current = linksRef.current;
+      for (const { from, to } of view.visibleRanges) {
+        const text = view.state.sliceDoc(from, to);
+        wikiPattern.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = wikiPattern.exec(text))) {
+          const parts = parseWiki(match[1]);
+          const target = parts.target
+            ? resolveWiki(parts.target, current.files, current.currentFile)
+            : undefined;
+          const start = from + match.index;
+          ranges.push(
+            Decoration.mark({
+              class: target ? "cm-wikilink" : "cm-wikilink is-missing",
+              attributes: {
+                "data-wikilink": match[1],
+                title: target
+                  ? "Ctrl+клик — открыть «" + target.name + "»"
+                  : "Файл не найден или недоступен",
+              },
+            }).range(start, start + match[0].length),
+          );
+        }
+      }
+      return Decoration.set(ranges, true);
+    };
+    const wikiPlugin = ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet;
+        constructor(view: EditorView) {
+          this.decorations = wikiDecorations(view);
+        }
+        update(update: ViewUpdate) {
+          if (update.docChanged || update.viewportChanged || update.selectionSet)
+            this.decorations = wikiDecorations(update.view);
+        }
+      },
+      { decorations: (value) => value.decorations },
+    );
+    const wikiCompletion = (
+      context: CompletionContext,
+    ): CompletionResult | null => {
+      const before = context.state.sliceDoc(
+        Math.max(0, context.pos - 120),
+        context.pos,
+      );
+      const match = before.match(/\[\[([^\[\]\n|#]*)$/);
+      if (!match) return null;
+      const items = searchWikiFiles(
+        match[1],
+        linksRef.current.files,
+        linksRef.current.currentFile,
+      ).slice(0, 12);
+      if (!items.length) return null;
+      return {
+        from: context.pos - match[1].length,
+        filter: false,
+        options: items.map((item) => ({
+          label: item.name,
+          detail: item.type === "doc" ? "Документ" : "Доска",
+          apply: (view, _completion, from, to) => {
+            const after = view.state.sliceDoc(to, to + 2);
+            const insert = item.name + "]]";
+            view.dispatch({
+              changes: { from, to: after === "]]" ? to + 2 : to, insert },
+              selection: { anchor: from + insert.length },
+              userEvent: "input.complete",
+            });
+            view.focus();
+          },
+          type: item.type === "doc" ? "text" : "property",
+        })),
+      };
+    };
     const connection = connect(
       host.current!,
       "documents/" + file.id,
@@ -116,12 +219,46 @@ export default function Document({ file, me, users, api }: Props) {
         placeholder(
           writable ? "Начните писать в Markdown…" : "Пустой документ",
         ),
+        autocompletion({ override: [wikiCompletion] }),
+        wikiPlugin,
+        EditorView.domEventHandlers({
+          mousedown(event) {
+            if (!(event.target instanceof Element)) return false;
+            const el = event.target.closest(".cm-wikilink");
+            if (!el) return false;
+            if (
+              !(
+                event.ctrlKey ||
+                event.metaKey ||
+                (!writable && event.button === 0)
+              )
+            )
+              return false;
+            const parts = parseWiki(el.getAttribute("data-wikilink") || "");
+            const target = parts.target
+              ? resolveWiki(
+                  parts.target,
+                  linksRef.current.files,
+                  linksRef.current.currentFile,
+                )
+              : undefined;
+            if (!target) return false;
+            event.preventDefault();
+            linksRef.current.openFile(target);
+            return true;
+          },
+        }),
         EditorState.changeFilter.of((tr) => {
           if (tr.newDoc.length <= 250000) return true;
           setPostError("В документе может быть до 250 000 символов.");
           return false;
         }),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        keymap.of([
+          { key: "Tab", run: acceptCompletion },
+          ...defaultKeymap,
+          ...historyKeymap,
+          ...searchKeymap,
+        ]),
       ],
       {
         text: setText,
@@ -177,11 +314,31 @@ export default function Document({ file, me, users, api }: Props) {
     view.focus();
   }
   function applyLink() {
-    if (!/^https?:\/\/[^\s]+$/i.test(url)) return;
+    const raw = url.trim();
+    if (!(link === "image" ? isHttpUrl(raw) : isLinkTarget(raw))) return;
+    if (link !== "image" && isWikiLink(raw)) {
+      const view = session.current?.view;
+      if (!view || !writable) return;
+      const inner = raw.slice(2, -2).trim();
+      const target = inner.split("|")[0].trim();
+      const wiki =
+        "[[" +
+        (title.trim() ? target + "|" + title.trim() : inner) +
+        "]]";
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: wiki },
+        selection: { anchor: from + wiki.length },
+        scrollIntoView: true,
+      });
+      view.focus();
+      setLink("");
+      return;
+    }
     insert(
       link === "image" ? "![" : "[",
-      "](<" + url.replaceAll(">", "%3E").replaceAll("<", "%3C") + ">)",
-      title.replaceAll("]", "\\]") || (link === "image" ? "Изображение" : url),
+      "](<" + raw.replaceAll(">", "%3E").replaceAll("<", "%3C") + ">)",
+      title.replaceAll("]", "\\]") || (link === "image" ? "Изображение" : raw),
     );
     setLink("");
   }
@@ -335,7 +492,9 @@ export default function Document({ file, me, users, api }: Props) {
           <Input
             autoFocus
             value={url}
-            placeholder="https://…"
+            placeholder={
+              link === "image" ? "https://…" : "https://… или [[Документ]]"
+            }
             onChange={setUrl}
           />
           <Input
@@ -345,7 +504,12 @@ export default function Document({ file, me, users, api }: Props) {
             }
             onChange={setTitle}
           />
-          <Button type="submit" disabled={!/^https?:\/\/[^\s]+$/i.test(url)}>
+          <Button
+            type="submit"
+            disabled={
+              link === "image" ? !isHttpUrl(url) : !isLinkTarget(url)
+            }
+          >
             Вставить
           </Button>
           {action("close", "Отмена", () => setLink(""))}

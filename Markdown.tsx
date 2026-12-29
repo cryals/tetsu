@@ -1,6 +1,14 @@
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Button, ButtonGroup } from "./kit/components/button";
 import { Input, Textarea } from "./kit/components/forms";
+import {
+  isHttpUrl,
+  isLinkTarget,
+  isWikiLink,
+  searchWikiFiles,
+  useFileLinks,
+} from "./fileLinks";
+import type { WorkspaceFile } from "./models";
 
 const Preview = React.lazy(() => import("./MarkdownPreview"));
 export function Description({ text }: { text: string }) {
@@ -42,6 +50,12 @@ export const tools: Tool[][] = [
     ["functions", "Формула", "$", "$", "x^2"],
   ],
 ];
+type Suggest = {
+  start: number;
+  end: number;
+  items: WorkspaceFile[];
+  active: number;
+};
 export function Editor({
   initial = "",
   existing,
@@ -49,16 +63,64 @@ export function Editor({
   initial?: string;
   existing: boolean;
 }) {
+  const links = useFileLinks();
   const [value, setValue] = useState(initial),
     [preview, show] = useState(existing && !!initial),
     [link, setLink] = useState(""),
     [url, setUrl] = useState(""),
-    [title, setTitle] = useState("");
+    [title, setTitle] = useState(""),
+    [suggest, setSuggest] = useState<Suggest | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  function detect(input: HTMLTextAreaElement) {
+    const pos = input.selectionStart;
+    if (input.selectionStart !== input.selectionEnd || link) {
+      setSuggest((current) => (current ? null : current));
+      return;
+    }
+    const before = input.value.slice(Math.max(0, pos - 120), pos);
+    const match = before.match(/\[\[([^\[\]\n|#]*)$/);
+    const items = match
+      ? searchWikiFiles(match[1], links.files, links.currentFile).slice(0, 8)
+      : [];
+    if (!match || !items.length) {
+      setSuggest((current) => (current ? null : current));
+      return;
+    }
+    const start = pos - match[1].length;
+    setSuggest((previous) => ({
+      start,
+      end: pos,
+      items,
+      active:
+        previous && previous.start === start
+          ? Math.min(previous.active, items.length - 1)
+          : 0,
+    }));
+  }
+  function choose(file: WorkspaceFile) {
+    if (!suggest) return;
+    const input = root.current?.querySelector("textarea");
+    if (!input) return;
+    const { start, end } = suggest;
+    const tail = value.slice(end, end + 2) === "]]" ? end + 2 : end;
+    const inserted = file.name + "]]";
+    setValue(value.slice(0, start) + inserted + value.slice(tail));
+    setSuggest(null);
+    requestAnimationFrame(() => {
+      input.focus();
+      const caret = start + inserted.length;
+      input.setSelectionRange(caret, caret);
+    });
+  }
+  useEffect(() => {
+    const input = root.current?.querySelector("textarea");
+    if (input && document.activeElement === input) detect(input);
+  }, [value, link]);
   function insert(before: string, after = "", hint = "Текст") {
     const input = root.current!.querySelector("textarea")!;
     let a = input.selectionStart,
       b = input.selectionEnd;
+    setSuggest(null);
     const selection = value.slice(a, b);
     if (before === "link" || before === "image") {
       setLink(before);
@@ -100,11 +162,33 @@ export function Editor({
     });
   }
   function apply() {
-    if (!/^https?:\/\/[^\s]+$/i.test(url)) return;
+    const raw = url.trim();
+    if (!(link === "image" ? isHttpUrl(raw) : isLinkTarget(raw))) return;
+    if (link !== "image" && isWikiLink(raw)) {
+      const input = root.current?.querySelector("textarea");
+      if (!input) return;
+      const a = input.selectionStart,
+        b = input.selectionEnd;
+      const inner = raw.slice(2, -2).trim();
+      const target = inner.split("|")[0].trim();
+      const wiki =
+        "[[" +
+        (title.trim() ? target + "|" + title.trim() : inner) +
+        "]]";
+      setValue(value.slice(0, a) + wiki + value.slice(b));
+      setSuggest(null);
+      setLink("");
+      requestAnimationFrame(() => {
+        input.focus();
+        const caret = a + wiki.length;
+        input.setSelectionRange(caret, caret);
+      });
+      return;
+    }
     insert(
       link === "image" ? "![" : "[",
-      "](<" + url.replaceAll(">", "%3E").replaceAll("<", "%3C") + ">)",
-      title.replaceAll("]", "\\]") || (link === "image" ? "Изображение" : url),
+      "](<" + raw.replaceAll(">", "%3E").replaceAll("<", "%3C") + ">)",
+      title.replaceAll("]", "\\]") || (link === "image" ? "Изображение" : raw),
     );
     setLink("");
   }
@@ -112,7 +196,55 @@ export function Editor({
     <div
       ref={root}
       className="editor"
+      onBlur={(e) => {
+        if (
+          !(
+            e.relatedTarget instanceof Element &&
+            e.relatedTarget.closest(".wikilink-suggest")
+          )
+        )
+          setSuggest(null);
+      }}
+      onClick={(e) => {
+        if (e.target instanceof HTMLTextAreaElement) detect(e.target);
+      }}
+      onKeyUp={(e) => {
+        if (
+          e.target instanceof HTMLTextAreaElement &&
+          !["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(e.key)
+        )
+          detect(e.target);
+      }}
       onKeyDown={(e) => {
+        if (suggest && e.target instanceof HTMLTextAreaElement) {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setSuggest((current) =>
+              current
+                ? {
+                    ...current,
+                    active:
+                      (current.active +
+                        (e.key === "ArrowDown" ? 1 : -1) +
+                        current.items.length) %
+                      current.items.length,
+                  }
+                : current,
+            );
+            return;
+          }
+          if (e.key === "Enter" || e.key === "Tab") {
+            e.preventDefault();
+            choose(suggest.items[suggest.active]);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setSuggest(null);
+            return;
+          }
+        }
         if (link && e.key === "Enter") {
           e.preventDefault();
           apply();
@@ -152,6 +284,7 @@ export function Editor({
           onClick={() => {
             show(!preview);
             setLink("");
+            setSuggest(null);
           }}
         >
           {preview ? "Редактировать" : "Предпросмотр"}
@@ -183,7 +316,9 @@ export function Editor({
             <Input
               autoFocus
               value={url}
-              placeholder="https://…"
+              placeholder={
+                link === "image" ? "https://…" : "https://… или [[Документ]]"
+              }
               onChange={setUrl}
             />
             <Input
@@ -196,7 +331,9 @@ export function Editor({
             <div className="row">
               <Button
                 size="small"
-                disabled={!/^https?:\/\/[^\s]+$/i.test(url)}
+                disabled={
+                  link === "image" ? !isHttpUrl(url) : !isLinkTarget(url)
+                }
                 onClick={apply}
               >
                 Вставить
@@ -207,14 +344,50 @@ export function Editor({
             </div>
           </div>
         )}
-        <Textarea
-          name="description"
-          rows={7}
-          maxLength={20000}
-          value={value}
-          onChange={setValue}
-          placeholder="Текст в Markdown"
-        />
+        <div className="wikilink-field">
+          <Textarea
+            name="description"
+            rows={7}
+            maxLength={20000}
+            value={value}
+            onChange={setValue}
+            placeholder="Текст в Markdown"
+          />
+          {suggest && (
+            <div
+              className="wikilink-suggest"
+              role="listbox"
+              aria-label="Ссылки на файлы"
+            >
+              {suggest.items.map((file, index) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === suggest.active}
+                  className={
+                    "wikilink-option" +
+                    (index === suggest.active ? " is-active" : "")
+                  }
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    choose(file);
+                  }}
+                  onMouseEnter={() =>
+                    setSuggest((current) =>
+                      current ? { ...current, active: index } : current,
+                    )
+                  }
+                >
+                  <span className="wikilink-option-name">{file.name}</span>
+                  <span className="wikilink-option-kind">
+                    {file.type === "doc" ? "Документ" : "Доска"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {preview && <Description text={value || "Описание не заполнено"} />}
     </div>

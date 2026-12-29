@@ -317,3 +317,37 @@
     font-size: 15px;
   }
 }
+
+.cm-wikilink {
+  color: var(--swk-link-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.cm-wikilink.is-missing {
+  color: var(--swk-text-muted);
+  text-decoration-style: dashed;
+  cursor: help;
+}
+.doc-input .cm-tooltip {
+  background: var(--swk-bg-elevated);
+  color: var(--swk-text-primary);
+  border: 1px solid var(--swk-border-default);
+  border-radius: 6px;
+}
+.doc-input .cm-tooltip-autocomplete > ul {
+  font-family: var(--swk-font-sans);
+  font-size: 13px;
+}
+.doc-input .cm-tooltip-autocomplete > ul > li {
+  padding: 6px 10px;
+}
+.doc-input .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--swk-primary-tint);
+  color: var(--swk-text-primary);
+}
+.doc-input .cm-completionDetail {
+  color: var(--swk-text-muted);
+  font-style: normal;
+  margin-left: 8px;
+}

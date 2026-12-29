@@ -4,7 +4,16 @@ import { can, canAt, defaults, flags, flagFor, type Flag } from "./permissions";
 import { MultiSearch } from "./kit/components/forms/MultiSearch";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
-import type { User, Board, Task, Tag, Draft, Entry } from "./models";
+import type {
+  User,
+  Board,
+  Task,
+  Tag,
+  Draft,
+  Entry,
+  WorkspaceFile,
+} from "./models";
+import { FileLinksProvider } from "./fileLinks";
 import { Icon as SymbolIcon } from "./kit/components/icons";
 import { Card } from "./kit/components/layout";
 import { Nav } from "./kit/components/navigation";
@@ -588,6 +597,16 @@ function App() {
         {t.description && (
           <p>
             {t.description
+              .replace(
+                /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+                (_, target, label) =>
+                  label ||
+                  String(target)
+                    .split("#")[0]
+                    .split("/")
+                    .pop()!
+                    .replace(/\.md$/i, ""),
+              )
               .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
               .replace(/[*#_`~]/g, "")}
           </p>
@@ -692,7 +711,12 @@ function App() {
     groups.set(id, [...(groups.get(id) || []), column]);
   }
 
-  return (
+  const fileLinks = {
+    files: data!.files,
+    currentFile: file,
+    openFile: (target: WorkspaceFile) => navigate(target.space, target.id),
+  };
+  const content = (
     <div className="shell">
       <Workspace
         key={me.id}
@@ -1476,6 +1500,7 @@ function App() {
       </Modal>
     </div>
   );
+  return <FileLinksProvider value={fileLinks}>{content}</FileLinksProvider>;
 }
 const siteFlags: Flag[] = [
   "view",

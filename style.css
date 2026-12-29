@@ -626,3 +626,67 @@ summary {
     height: 23px;
   }
 }
+
+.wikilink {
+  color: var(--swk-link-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.wikilink:hover {
+  color: var(--swk-link-hover);
+}
+.wikilink.is-missing {
+  color: var(--swk-text-muted);
+  text-decoration-style: dashed;
+  cursor: help;
+}
+.wikilink-field {
+  position: relative;
+}
+.wikilink-suggest {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--swk-bg-elevated);
+  border: 1px solid var(--swk-border-default);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--swk-backdrop);
+  max-height: 240px;
+  overflow: auto;
+}
+.wikilink-option {
+  display: flex;
+  align-items: center;
+  gap: var(--swk-space-4);
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--swk-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wikilink-option.is-active,
+.wikilink-option:hover {
+  background: var(--swk-primary-tint);
+}
+.wikilink-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wikilink-option-kind {
+  flex: none;
+  font-size: 11px;
+  color: var(--swk-text-muted);
+}
