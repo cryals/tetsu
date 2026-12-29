@@ -737,17 +737,21 @@
   margin: var(--swk-space-5) var(--swk-space-6) var(--swk-space-6);
 }
 .ws-compose .swk-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   resize: none;
   line-height: 1.45;
   font: inherit;
   min-height: 36px;
-  padding: var(--swk-space-4) var(--swk-space-20) var(--swk-space-4)
-    var(--swk-space-5);
+  padding: var(--swk-space-4) 38px var(--swk-space-4) var(--swk-space-5);
 }
 .ws-compose .swk-btn {
   position: absolute;
-  right: var(--swk-space-1);
-  bottom: 3px;
+  right: 4px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
 }
 .ws-shell .ws-reopen,
 .ws-backdrop {
