@@ -344,29 +344,42 @@ export function Chat({
             {messages?.map((m, index) => {
               const name =
                 users.find((u) => u.id === m.author)?.login || "Пользователь";
+              const own = me.id === m.author;
               const prev = messages[index - 1];
               const sameDate = prev && date(prev.created) === date(m.created);
               const grouped =
                 sameDate &&
                 prev.author === m.author &&
-                time(prev.created) === time(m.created);
+                new Date(m.created).getTime() -
+                  new Date(prev.created).getTime() <
+                  5 * 60 * 1000;
               return (
-                <div key={m.id}>
+                <div
+                  key={m.id}
+                  className={
+                    "ws-msg-row" +
+                    (own ? " is-own" : " is-other") +
+                    (grouped ? " is-grouped" : "")
+                  }
+                >
                   {!sameDate &&
                     date(m.created) !== date(new Date().toISOString()) && (
                       <div className="ws-date">{date(m.created)}</div>
                     )}
-                  {!grouped && (
-                    <div className="ws-line">
-                      <strong className="ws-label">
-                        {me.id === m.author ? "Вы" : name}
-                      </strong>
-                      <time title={new Date(m.created).toLocaleString("ru")}>
+                  <div className="ws-bubble">
+                    {!own && !grouped && (
+                      <strong className="ws-bubble-author">{name}</strong>
+                    )}
+                    <p>
+                      {m.text}
+                      <time
+                        className="ws-bubble-time"
+                        title={new Date(m.created).toLocaleString("ru")}
+                      >
                         {time(m.created)}
                       </time>
-                    </div>
-                  )}
-                  <p>{m.text}</p>
+                    </p>
+                  </div>
                 </div>
               );
             })}

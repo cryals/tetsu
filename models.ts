@@ -5,6 +5,7 @@ export type Space = Named & Scope & { owner: string };
 export type WorkspaceFile = Space & {
   space: string;
   parent: string;
+  order?: number;
   created: string;
   updated: string;
   type: "doc" | "board" | "folder";

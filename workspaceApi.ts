@@ -231,9 +231,57 @@ export function workspace(
       typeof parent === "string" && ["doc", "board", "folder"].includes(type),
     );
     destination(req.user, space, parent);
-    const r = createFile(space, req.user.id, str(name), type, parent);
+    const siblings = all("files").filter(
+      (f) => f.space === space && f.parent === parent,
+    );
+    const maxOrder = siblings.reduce(
+      (max, f) => Math.max(max, typeof f.order === "number" ? f.order : -1),
+      -1,
+    );
+    const r = {
+      ...createFile(space, req.user.id, str(name), type, parent),
+      order: maxOrder + 1,
+    };
     change(req, r, ...(type === "board" ? boardColumns(r) : []));
     res.status(201).json(presented(req.user, r));
+  });
+  app.post("/api/files/reorder", (req, res) => {
+    const { space, parent = "", ids } = req.body;
+    check(typeof space === "string" && typeof parent === "string");
+    check(
+      Array.isArray(ids) &&
+        ids.length > 0 &&
+        ids.every((id) => typeof id === "string"),
+    );
+    destination(req.user, space, parent);
+    const unique = [...new Set(ids as string[])];
+    check(unique.length === ids.length, "Дублирующиеся идентификаторы файлов");
+    const siblings = all("files").filter(
+      (f) => f.space === space && (f.parent || "") === parent,
+    );
+    const byId = new Map(siblings.map((f) => [f.id, f]));
+    const ordered: Stored[] = [];
+    for (const id of unique) {
+      const f = byId.get(id);
+      if (f) {
+        ordered.push(f);
+        byId.delete(id);
+      }
+    }
+    const rest = [...byId.values()].sort(
+      (a, b) =>
+        (typeof a.order === "number" ? a.order : Number.MAX_SAFE_INTEGER) -
+          (typeof b.order === "number" ? b.order : Number.MAX_SAFE_INTEGER) ||
+        (a.name || "").localeCompare(b.name || "", "ru", { numeric: true }),
+    );
+    const allOrdered = [...ordered, ...rest];
+    const now = new Date().toISOString();
+    const updates: Stored[] = [];
+    allOrdered.forEach((f, index) => {
+      if (f.order !== index) updates.push({ ...f, order: index, updated: now });
+    });
+    if (updates.length) record(req, "Порядок файлов", updates);
+    res.json({ ok: true, count: updates.length });
   });
   app.patch("/api/files/:id", (req, res) => {
     const r = target(req.params.id),
@@ -241,8 +289,11 @@ export function workspace(
     check(r.kind === "files");
     const access = rights(data, u, r);
     check(editable(access), "Только чтение", 403);
-    const { parent = r.parent, name = r.name } = req.body;
+    const { parent = r.parent, name = r.name, order = r.order } = req.body;
     check(typeof parent === "string");
+    check(
+      order === undefined || (typeof order === "number" && Number.isFinite(order)),
+    );
     if (parent !== r.parent) {
       // Moving into a shared folder can widen access; only owners can do that.
       check(
@@ -256,6 +307,7 @@ export function workspace(
       ...r,
       parent,
       name: str(name),
+      ...(order !== undefined ? { order } : {}),
       updated: new Date().toISOString(),
     };
     change(req, next);

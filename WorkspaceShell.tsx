@@ -49,8 +49,21 @@ const orderings = [
   "По имени от Я до А",
   "Сначала изменённые",
   "Сначала созданные",
+  "Вручную",
 ];
 const mime = "application/x-tetsu-file";
+const tabMime = "application/x-tetsu-tab";
+const DEFAULT_SIDE_WIDTH = 268;
+const MIN_SIDE_WIDTH = 200;
+const MAX_SIDE_WIDTH = 520;
+const clampSideWidth = (w: number) =>
+  Math.max(MIN_SIDE_WIDTH, Math.min(MAX_SIDE_WIDTH, Math.round(w)));
+function getSideWidth() {
+  const saved = Number(localStorage.explorerWidth);
+  return Number.isFinite(saved) && saved >= MIN_SIDE_WIDTH
+    ? clampSideWidth(saved)
+    : DEFAULT_SIDE_WIDTH;
+}
 const editable = (s?: Space) => s?.role === "owner" || s?.role === "edit";
 const first = (files: WorkspaceFile[], sid: string) =>
   files.find((f) => f.space === sid && f.type !== "folder")?.id || "";
@@ -313,7 +326,14 @@ export default function Workspace({
   const [mobile, drawer] = useState(false);
   const [search, showSearch] = useState(false);
   const [query, filter] = useState("");
-  const [sort, setSort] = useState(Number(localStorage.fileSort) || 0);
+  const [sort, setSort] = useState(() => {
+    const raw = localStorage.fileSort;
+    if (raw === undefined || raw === "") return 4;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 4;
+  });
+  const [sideWidth, setSideWidth] = useState(getSideWidth);
+  const [resizing, setResizing] = useState(false);
   const [menu, popup] = useState<Menu>();
   const [sharing, share] = useState<Space | WorkspaceFile>();
   const [draft, dialog] = useState<FileAction>();
@@ -321,12 +341,31 @@ export default function Workspace({
   const [error, fail] = useState("");
   const [message, tell] = useState("");
   const [dropping, drag] = useState<string>();
+  const [fileDrop, setFileDrop] = useState<{
+    id: string;
+    mode: "before" | "after" | "inside";
+  }>();
+  const [tabDrop, setTabDrop] = useState<{
+    id: string;
+    side: "before" | "after";
+  }>();
+  const draggingTab = useRef<string>("");
+  const draggingFile = useRef<string>("");
   const tabBar = useRef<HTMLDivElement>(null);
   const explorer = useRef<HTMLElement>(null);
 
+  const byManual = (a: WorkspaceFile, b: WorkspaceFile) => {
+    const ao = typeof a.order === "number" ? a.order : Number.MAX_SAFE_INTEGER;
+    const bo = typeof b.order === "number" ? b.order : Number.MAX_SAFE_INTEGER;
+    if (ao !== bo) return ao - bo;
+    if (a.type === "folder" && b.type !== "folder") return -1;
+    if (a.type !== "folder" && b.type === "folder") return 1;
+    return a.name.localeCompare(b.name, "ru", { numeric: true });
+  };
   const files = data.files
     .filter((f) => f.space === sid)
     .sort((a, b) => {
+      if (sort === 4) return byManual(a, b);
       if (a.type === "folder" && b.type !== "folder") return -1;
       if (a.type !== "folder" && b.type === "folder") return 1;
       if (sort >= 2) {
@@ -364,6 +403,9 @@ export default function Workspace({
           d.id !== f.id &&
           (f.type !== "folder" || !parents(d, files).includes(f)),
       ));
+  const canReorderIn = (parentId: string) =>
+    parentId ? editable(folders.find((d) => d.id === parentId)) : canCreate;
+  const canDragFile = (f: WorkspaceFile) => canReorderIn(f.parent) || canMove(f);
   useEffect(() => {
     if (tabIds.join() !== openIds.join()) setTabs(openIds);
     localStorage.setItem(tabsKey, JSON.stringify(openIds));
@@ -624,6 +666,11 @@ export default function Workspace({
       working(false);
     }
   }
+  function clearFileDrag() {
+    drag(undefined);
+    setFileDrop(undefined);
+    draggingFile.current = "";
+  }
   function dropTarget(parent: string, enabled: boolean) {
     return {
       onDragOver: (e: React.DragEvent) => {
@@ -635,15 +682,18 @@ export default function Workspace({
         }
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
+        setFileDrop(undefined);
         drag(parent);
       },
       onDrop: async (e: React.DragEvent) => {
         if (!e.dataTransfer.types.includes(mime)) return;
         e.preventDefault();
         e.stopPropagation();
-        drag(undefined);
+        const sourceId =
+          e.dataTransfer.getData(mime) || draggingFile.current;
+        clearFileDrag();
         if (!enabled) return;
-        const f = files.find((t) => t.id === e.dataTransfer.getData(mime));
+        const f = files.find((t) => t.id === sourceId);
         const folder = folders.find((d) => d.id === parent);
         if (
           !f ||
@@ -661,6 +711,133 @@ export default function Workspace({
         }
       },
     };
+  }
+  function fileNodeDropHandlers(targetFile: WorkspaceFile) {
+    const isFolder = targetFile.type === "folder";
+    const canDropInside = isFolder && editable(targetFile);
+    const canDropSibling = !query && canReorderIn(targetFile.parent);
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(mime)) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = rect.height
+          ? (e.clientY - rect.top) / rect.height
+          : 0.5;
+        let mode: "before" | "after" | "inside" | undefined;
+        if (canDropInside && (!canDropSibling || (ratio > 0.28 && ratio < 0.72)))
+          mode = "inside";
+        else if (canDropSibling) mode = ratio < 0.5 ? "before" : "after";
+        if (!mode) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        drag(undefined);
+        setFileDrop({ id: targetFile.id, mode });
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setFileDrop((cur) => (cur?.id === targetFile.id ? undefined : cur));
+      },
+      onDrop: async (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(mime)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sourceId =
+          e.dataTransfer.getData(mime) || draggingFile.current;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = rect.height
+          ? (e.clientY - rect.top) / rect.height
+          : 0.5;
+        let mode: "before" | "after" | "inside" | undefined;
+        if (canDropInside && (!canDropSibling || (ratio > 0.28 && ratio < 0.72)))
+          mode = "inside";
+        else if (canDropSibling) mode = ratio < 0.5 ? "before" : "after";
+        clearFileDrag();
+        if (!mode) return;
+        const source = files.find((t) => t.id === sourceId);
+        if (!source || source.id === targetFile.id) return;
+        if (mode === "inside") {
+          if (
+            targetFile.id === source.parent ||
+            parents(targetFile, files).includes(source)
+          )
+            return;
+          try {
+            await api("files/" + source.id, { parent: targetFile.id }, "PATCH");
+            setFolded((ids) => ids.filter((id) => id !== targetFile.id));
+            await refresh();
+          } catch (e) {
+            tell((e as Error).message);
+          }
+          return;
+        }
+        const targetParent = targetFile.parent;
+        const targetFolder = folders.find((d) => d.id === targetParent);
+        if (
+          targetFolder &&
+          parents(targetFolder, files).includes(source)
+        )
+          return;
+        const siblings = (contents.get(targetParent) || []).filter(
+          (x) => x.id !== source.id,
+        );
+        const targetIndex = siblings.findIndex((x) => x.id === targetFile.id);
+        if (targetIndex < 0) return;
+        const insertAt = mode === "before" ? targetIndex : targetIndex + 1;
+        siblings.splice(insertAt, 0, source);
+        const ids = siblings.map((x) => x.id);
+        try {
+          if (source.parent !== targetParent) {
+            await api("files/" + source.id, { parent: targetParent }, "PATCH");
+            setFolded((cur) => cur.filter((id) => id !== targetParent));
+          }
+          await api("files/reorder", {
+            space: sid,
+            parent: targetParent,
+            ids,
+          });
+          setSort(4);
+          localStorage.fileSort = "4";
+          await refresh();
+        } catch (e) {
+          tell((e as Error).message);
+        }
+      },
+    };
+  }
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sideWidth;
+    setResizing(true);
+    let current = startWidth;
+    const move = (ev: PointerEvent) => {
+      current = clampSideWidth(startWidth + (ev.clientX - startX));
+      setSideWidth(current);
+    };
+    const up = () => {
+      setResizing(false);
+      localStorage.explorerWidth = String(current);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+  function reorderTabs(
+    sourceId: string,
+    targetId: string,
+    side: "before" | "after",
+  ) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const next = openIds.filter((id) => id !== sourceId);
+    const targetIndex = next.indexOf(targetId);
+    if (targetIndex < 0) return;
+    next.splice(side === "before" ? targetIndex : targetIndex + 1, 0, sourceId);
+    setTabs(next);
   }
   function toggle(f: WorkspaceFile) {
     if (f.type !== "folder") {
@@ -683,6 +860,7 @@ export default function Workspace({
   function renderFile(f: WorkspaceFile): React.ReactNode {
     const folder = f.type === "folder";
     const expanded = folder && !folded.includes(f.id);
+    const dropState = fileDrop?.id === f.id ? fileDrop.mode : undefined;
     return (
       <li key={f.id}>
         <div
@@ -690,16 +868,19 @@ export default function Workspace({
             "ws-line ws-node ws-" +
             f.type +
             (active === f.id ? " is-current" : "") +
-            (dropping === f.id ? " ws-drop" : "")
+            (dropState === "inside" || dropping === f.id ? " ws-drop" : "") +
+            (dropState === "before" ? " ws-drop-before" : "") +
+            (dropState === "after" ? " ws-drop-after" : "")
           }
           onContextMenu={(e) => options(e, f)}
-          draggable={canMove(f)}
+          draggable={canDragFile(f)}
           onDragStart={(e) => {
+            draggingFile.current = f.id;
             e.dataTransfer.setData(mime, f.id);
             e.dataTransfer.effectAllowed = "move";
           }}
-          onDragEnd={() => drag(undefined)}
-          {...dropTarget(f.id, folder && editable(f))}
+          onDragEnd={clearFileDrag}
+          {...fileNodeDropHandlers(f)}
         >
           <button
             className="ws-name"
@@ -741,8 +922,12 @@ export default function Workspace({
   return (
     <div
       className={
-        "ws-shell" + (hidden ? " ws-hidden" : "") + (mobile ? " ws-mobile" : "")
+        "ws-shell" +
+        (hidden ? " ws-hidden" : "") +
+        (mobile ? " ws-mobile" : "") +
+        (resizing ? " is-resizing" : "")
       }
+      style={{ "--ws-side-w": sideWidth + "px" } as React.CSSProperties}
     >
       {mobile && <div className="ws-backdrop" onClick={() => drawer(false)} />}
       <aside className="ws-side" ref={explorer} aria-label="Обозреватель">
@@ -869,6 +1054,18 @@ export default function Workspace({
           />
         </div>
       </aside>
+      <div
+        className="ws-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Изменить ширину боковой панели"
+        title="Потяните, чтобы изменить ширину (двойной клик - сброс)"
+        onPointerDown={startResize}
+        onDoubleClick={() => {
+          setSideWidth(DEFAULT_SIDE_WIDTH);
+          localStorage.explorerWidth = String(DEFAULT_SIDE_WIDTH);
+        }}
+      />
       <div className="ws-body">
         <div className="ws-line ws-tabs">
           <Button
@@ -889,12 +1086,57 @@ export default function Workspace({
               const f = data.files.find((t) => t.id === id);
               const name = f?.name ?? "Мои задачи";
               const project = data.spaces.find((s) => s.id === f?.space);
+              const dropSide = tabDrop?.id === id ? tabDrop.side : undefined;
               return (
                 <div
                   key={id}
                   className={
-                    "ws-tab ws-line" + (id === active ? " is-active" : "")
+                    "ws-tab ws-line" +
+                    (id === active ? " is-active" : "") +
+                    (dropSide === "before" ? " is-drop-before" : "") +
+                    (dropSide === "after" ? " is-drop-after" : "")
                   }
+                  draggable
+                  onDragStart={(e) => {
+                    draggingTab.current = id;
+                    e.dataTransfer.setData(tabMime, id);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes(tabMime)) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const side =
+                      e.clientX < rect.left + rect.width / 2
+                        ? "before"
+                        : "after";
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setTabDrop({ id, side });
+                  }}
+                  onDragLeave={(e) => {
+                    if (
+                      !e.currentTarget.contains(e.relatedTarget as Node | null)
+                    )
+                      setTabDrop((cur) => (cur?.id === id ? undefined : cur));
+                  }}
+                  onDrop={(e) => {
+                    if (!e.dataTransfer.types.includes(tabMime)) return;
+                    e.preventDefault();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const side =
+                      e.clientX < rect.left + rect.width / 2
+                        ? "before"
+                        : "after";
+                    const sourceId =
+                      e.dataTransfer.getData(tabMime) || draggingTab.current;
+                    draggingTab.current = "";
+                    setTabDrop(undefined);
+                    reorderTabs(sourceId, id, side);
+                  }}
+                  onDragEnd={() => {
+                    draggingTab.current = "";
+                    setTabDrop(undefined);
+                  }}
                   onContextMenu={(e) => {
                     if (f) options(e, f);
                   }}

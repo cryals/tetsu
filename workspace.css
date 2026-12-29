@@ -14,12 +14,37 @@
   min-height: 0;
 }
 .ws-side {
-  width: 268px;
+  width: var(--ws-side-w, 268px);
   flex-shrink: 0;
   background: var(--swk-bg-surface);
-  border-right: 1px solid var(--swk-border-default);
   color: var(--swk-text-secondary);
   overflow: auto;
+}
+.ws-resizer {
+  flex: 0 0 5px;
+  margin-left: -2px;
+  margin-right: -3px;
+  position: relative;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ws-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 2px;
+  width: 1px;
+  background: var(--swk-border-default);
+  transition: background-color 120ms ease, width 120ms ease;
+}
+.ws-resizer:hover::after,
+.ws-shell.is-resizing .ws-resizer::after {
+  width: 2px;
+  background: var(--swk-primary-top);
+}
+.ws-shell.is-resizing {
+  user-select: none;
+  cursor: col-resize;
 }
 .ws-body {
   flex: 1;
@@ -198,6 +223,29 @@
   outline: 1px dashed var(--swk-focus-border);
   outline-offset: -1px;
 }
+.ws-node.ws-drop-before::after,
+.ws-node.ws-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--swk-primary-top);
+  pointer-events: none;
+  z-index: 2;
+}
+.ws-node.ws-drop-before::after {
+  top: -1px;
+}
+.ws-node.ws-drop-after::after {
+  bottom: -1px;
+}
+.ws-node[draggable="true"] {
+  cursor: grab;
+}
+.ws-node[draggable="true"]:active {
+  cursor: grabbing;
+}
 @media (hover: hover) {
   .ws-node:not(.is-current, :hover, :focus-within) > .swk-btn {
     opacity: 0;
@@ -299,6 +347,30 @@
 }
 .ws-tab.is-active .ws-name .swk-icon {
   color: var(--swk-link-text);
+}
+.ws-tab[draggable="true"] .ws-name {
+  cursor: grab;
+}
+.ws-tab[draggable="true"] .ws-name:active {
+  cursor: grabbing;
+}
+.ws-tab.is-drop-before::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--swk-primary-top);
+  z-index: 2;
+}
+.ws-tab.is-drop-after::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  background: var(--swk-primary-top);
+  z-index: 2;
 }
 .ws-path {
   padding-inline: var(--swk-space-6) var(--swk-space-8);
@@ -460,30 +532,73 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 var(--swk-space-8);
+  padding: var(--swk-space-3) var(--swk-space-5);
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
-.ws-messages .ws-line {
-  margin-top: var(--swk-space-4);
+.ws-msg-row {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
 }
-.ws-messages strong {
+.ws-msg-row.is-grouped {
+  margin-top: 1px;
+}
+.ws-msg-row.is-own {
+  align-items: flex-end;
+}
+.ws-msg-row.is-other {
+  align-items: flex-start;
+}
+.ws-bubble {
+  max-width: 86%;
+  padding: 5px 8px 4px;
+  border-radius: 10px;
+  background: var(--swk-bg-elevated);
+  border: 1px solid var(--swk-border-subtle);
+  overflow-wrap: anywhere;
+}
+.ws-msg-row.is-own .ws-bubble {
+  background: var(--swk-primary-tint);
+  border-color: transparent;
+  border-bottom-right-radius: 3px;
+}
+.ws-msg-row.is-other .ws-bubble {
+  border-bottom-left-radius: 3px;
+}
+.ws-bubble-author {
+  display: block;
   color: var(--swk-link-text);
-  font-weight: 550;
-}
-.ws-messages time {
+  font-weight: 600;
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  margin-bottom: 1px;
 }
-.ws-messages p {
+.ws-bubble p {
+  margin: 0;
   white-space: pre-wrap;
   color: var(--swk-text-primary);
 }
+.ws-bubble-time {
+  float: right;
+  margin-left: 8px;
+  margin-top: 3px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--swk-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .ws-messages .ws-date {
+  align-self: center;
   text-align: center;
-  margin-top: var(--swk-space-4);
+  margin: 6px 0 4px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--swk-text-secondary);
+  background: var(--swk-bg-elevated);
+  border-radius: 999px;
 }
 .ws-chat [role="alert"] {
   padding-inline: var(--swk-space-6);
@@ -513,7 +628,8 @@
   display: none;
 }
 @media (min-width: 901px) {
-  .ws-hidden .ws-side {
+  .ws-hidden .ws-side,
+  .ws-hidden .ws-resizer {
     display: none;
   }
   .ws-hidden .ws-reopen {
@@ -521,6 +637,9 @@
   }
 }
 @media (max-width: 900px) {
+  .ws-shell .ws-resizer {
+    display: none;
+  }
   .ws-shell .ws-reopen {
     display: inline-flex;
   }
