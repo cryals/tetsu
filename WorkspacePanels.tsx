@@ -10,8 +10,8 @@ import type {
 } from "./models";
 import { Textarea, Search } from "./kit/components/forms";
 import { can, canAt } from "./permissions";
-import { Badge } from "./kit/components/data-feedback";
-import { Button } from "./kit/components/button";
+import { Alert, Badge } from "./kit/components/data-feedback";
+import { Button, ButtonGroup } from "./kit/components/button";
 import { Modal } from "./kit/components/overlays";
 import { Icon } from "./kit/components/icons";
 
@@ -705,15 +705,20 @@ export function Notifications({
     <>
       <span className="ws-bell">
         <Button
+          size="small"
           icon="notifications"
           variant="ghost"
           ariaLabel="Уведомления"
           onClick={() => toggle(true)}
         />
-        {count > 0 && <Badge>{count}</Badge>}
+        {count > 0 && (
+          <Badge size="small" shape="pill" variant="danger">
+            {count > 99 ? "99+" : count}
+          </Badge>
+        )}
       </span>
       <Modal open={open} onClose={() => toggle(false)} title="Уведомления">
-        <div className="ws-access">
+        <div className="ws-notify-modal">
           {me.admin && (
             <form className="ws-notify-form" onSubmit={sendNotice}>
               <strong className="ws-notify-title">Отправить уведомление</strong>
@@ -725,20 +730,22 @@ export function Notifications({
                 onChange={setBody}
               />
               <div className="ws-line">
-                <Button
-                  size="small"
-                  variant={allUsers ? "primary" : "ghost"}
-                  onClick={() => setAllUsers(true)}
-                >
-                  Всем ({activeUsers.length})
-                </Button>
-                <Button
-                  size="small"
-                  variant={!allUsers ? "primary" : "ghost"}
-                  onClick={() => setAllUsers(false)}
-                >
-                  Выбранным ({selected.length})
-                </Button>
+                <ButtonGroup>
+                  <Button
+                    size="small"
+                    variant={allUsers ? "primary" : "default"}
+                    onClick={() => setAllUsers(true)}
+                  >
+                    Всем ({activeUsers.length})
+                  </Button>
+                  <Button
+                    size="small"
+                    variant={!allUsers ? "primary" : "default"}
+                    onClick={() => setAllUsers(false)}
+                  >
+                    Выбранным ({selected.length})
+                  </Button>
+                </ButtonGroup>
                 <Button
                   size="small"
                   variant="primary"
@@ -776,47 +783,91 @@ export function Notifications({
                   })}
                 </div>
               )}
-              {sent && <p role="status">{sent}</p>}
+              {sent && <Alert variant="success">{sent}</Alert>}
             </form>
           )}
-          {count > 0 && (
-            <Button
-              variant="ghost"
-              icon="done_all"
-              onClick={async () => {
-                try {
-                  await api("notifications/read", {});
-                  set(items.map((n) => ({ ...n, read: true })));
-                } catch (e) {
-                  fail((e as Error).message);
-                }
-              }}
-            >
-              Прочитать все
-            </Button>
-          )}
-          {!items.length && !error && <p>Уведомлений пока нет</p>}
-          {error && <p role="alert">{error}</p>}
-          {items.map((n) => (
-            <button
-              className="ws-member"
-              key={n.id}
-              disabled={!n.file && !n.space}
-              onClick={() => {
-                toggle(false);
-                visit(n);
-              }}
-            >
-              <Icon name={n.read ? "drafts" : "mail"} />
-              <span className="ws-label">
-                {n.text}
-                <small>
-                  {date(n.created)} · {time(n.created)}
-                </small>
+          {error && <Alert variant="danger">{error}</Alert>}
+          {items.length > 0 && (
+            <div className="ws-notify-bar">
+              <span className="ws-notify-summary">
+                {count > 0 ? (
+                  <>
+                    Непрочитанных
+                    <Badge size="small" shape="square" variant="primary">
+                      {count}
+                    </Badge>
+                  </>
+                ) : (
+                  "Все уведомления прочитаны"
+                )}
               </span>
-              {(n.file || n.space) && <Icon name="chevron_right" />}
-            </button>
-          ))}
+              {count > 0 && (
+                <Button
+                  size="small"
+                  variant="ghost"
+                  icon="done_all"
+                  onClick={async () => {
+                    try {
+                      await api("notifications/read", {});
+                      set(items.map((n) => ({ ...n, read: true })));
+                    } catch (e) {
+                      fail((e as Error).message);
+                    }
+                  }}
+                >
+                  Прочитать все
+                </Button>
+              )}
+            </div>
+          )}
+          {!items.length && !error && (
+            <div className="ws-notify-empty">
+              <Icon name="notifications_none" size={24} />
+              <span>Уведомлений пока нет</span>
+            </div>
+          )}
+          {items.length > 0 && (
+            <div className="ws-notify-list">
+              {items.map((n) => {
+                const clickable = Boolean(n.file || n.space);
+                return (
+                  <button
+                    type="button"
+                    className={
+                      "ws-notify-item" +
+                      (!n.read ? " is-unread" : "") +
+                      (clickable ? " is-clickable" : "")
+                    }
+                    key={n.id}
+                    disabled={!clickable}
+                    onClick={() => {
+                      toggle(false);
+                      visit(n);
+                    }}
+                  >
+                    <Icon
+                      name={n.read ? "drafts" : "mail"}
+                      size={16}
+                      className="ws-notify-icon"
+                    />
+                    <span className="ws-notify-body">
+                      <span className="ws-notify-text">{n.text}</span>
+                      <span className="ws-notify-meta">
+                        {date(n.created)} · {time(n.created)}
+                      </span>
+                    </span>
+                    {clickable && (
+                      <Icon
+                        name="chevron_right"
+                        size={16}
+                        className="ws-notify-arrow"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Modal>
     </>
