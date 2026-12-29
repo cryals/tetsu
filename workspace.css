@@ -826,14 +826,28 @@
   white-space: pre-wrap;
   color: var(--swk-text-primary);
 }
-.ws-bubble-time {
+.ws-bubble-meta {
   float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-left: 8px;
   margin-top: 3px;
+  line-height: 1;
+}
+.ws-bubble-time {
   font-size: 10px;
   line-height: 1.2;
   color: var(--swk-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+.ws-read-check {
+  display: inline-flex;
+  align-items: center;
+  color: var(--swk-text-secondary);
+}
+.ws-read-check.is-read {
+  color: var(--swk-link-text);
 }
 .ws-reactions {
   display: flex;

@@ -315,10 +315,18 @@ export function Chat({
       if (document.hidden) return;
       const ticket = ++sequence.current;
       try {
-        const list = await api(path);
+        const list: ChatMessage[] = await api(path);
         if (alive && ticket === sequence.current) {
           display(list);
           setOffline("");
+          if (
+            list.some(
+              (m) =>
+                m.author !== me.id && !(m.readBy ?? []).includes(me.id),
+            )
+          ) {
+            void api(path + "/read", {}).catch(() => {});
+          }
         }
       } catch (e) {
         if (alive) setOffline((e as Error).message);
@@ -501,12 +509,80 @@ export function Chat({
                       )}
                       <p>
                         {m.text}
-                        <time
-                          className="ws-bubble-time"
-                          title={new Date(m.created).toLocaleString("ru")}
-                        >
-                          {time(m.created)}
-                        </time>
+                        <span className="ws-bubble-meta">
+                          <time
+                            className="ws-bubble-time"
+                            title={new Date(m.created).toLocaleString("ru")}
+                          >
+                            {time(m.created)}
+                          </time>
+                          {own && (() => {
+                            const readers = (m.readBy ?? []).filter(
+                              (uid) => uid !== me.id,
+                            );
+                            const isRead = readers.length > 0;
+                            const label = isRead
+                              ? "Прочитали: " +
+                                readers
+                                  .map(
+                                    (uid) =>
+                                      users.find((u) => u.id === uid)?.login ||
+                                      "Пользователь",
+                                  )
+                                  .join(", ")
+                              : "Доставлено";
+                            return (
+                              <span
+                                className={
+                                  "ws-read-check" + (isRead ? " is-read" : "")
+                                }
+                                title={label}
+                                aria-label={label}
+                              >
+                                {isRead ? (
+                                  <svg
+                                    width="14"
+                                    height="11"
+                                    viewBox="0 0 16 12"
+                                    fill="none"
+                                    aria-hidden="true"
+                                  >
+                                    <path
+                                      d="M1.2 6.4L4.4 9.6L10.4 2.4"
+                                      stroke="currentColor"
+                                      strokeWidth="1.5"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                    <path
+                                      d="M5.6 6.4L8.8 9.6L14.8 2.4"
+                                      stroke="currentColor"
+                                      strokeWidth="1.5"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  </svg>
+                                ) : (
+                                  <svg
+                                    width="12"
+                                    height="11"
+                                    viewBox="0 0 13 12"
+                                    fill="none"
+                                    aria-hidden="true"
+                                  >
+                                    <path
+                                      d="M1.5 6.4L4.7 9.6L10.8 2.4"
+                                      stroke="currentColor"
+                                      strokeWidth="1.5"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  </svg>
+                                )}
+                              </span>
+                            );
+                          })()}
+                        </span>
                       </p>
                       {m.reactions && Object.keys(m.reactions).length > 0 && (
                         <div className="ws-reactions">

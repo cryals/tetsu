@@ -411,12 +411,14 @@ export function workspace(
       space: r.id,
       text,
       created: new Date().toISOString(),
+      readBy: [],
     });
     const mentions = all("users")
       .filter(
         (user) =>
           user.id !== req.user.id &&
-          text.includes("@" + user.login) &&
+          !!user.login &&
+          hasMention(text, user.login) &&
           rights(data, user, r).role !== "none",
       )
       .map((user) =>
@@ -428,6 +430,24 @@ export function workspace(
       );
     record(req, "Сообщение в чате", [message, ...mentions]);
     res.status(201).json(message);
+  });
+  app.post("/api/chat/:space/read", (req, res) => {
+    const r = target(req.params.space);
+    check(
+      r.kind === "spaces" && rights(data, req.user, r).role !== "none",
+      "Нет доступа к чату",
+      403,
+    );
+    const updates = all("chat")
+      .filter(
+        (m) =>
+          m.space === r.id &&
+          m.author !== req.user.id &&
+          !(m.readBy ?? []).includes(req.user.id),
+      )
+      .map((m) => ({ ...m, readBy: [...(m.readBy ?? []), req.user.id] }));
+    if (updates.length) commit(...updates);
+    res.json({ ok: true, count: updates.length });
   });
   app.delete("/api/chat/:space/:id", (req, res) => {
     const r = target(req.params.space);
