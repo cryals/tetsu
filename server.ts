@@ -57,7 +57,11 @@ const hash = async (p: string, salt = random()) =>
   "." +
   ((await promisify(scrypt)(p, salt, 64)) as Buffer).toString("hex");
 const dummyHash = await hash(random());
-const secureCookie = !demo && env.SECURE_COOKIE === "true";
+const secureCookie =
+  !demo &&
+  (env.SECURE_COOKIE
+    ? env.SECURE_COOKIE === "true"
+    : env.NODE_ENV === "production");
 const cookieName = secureCookie ? "__Host-sid" : "sid";
 const SESSION_MAX_MS = 86_400_000;
 const SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
@@ -191,6 +195,11 @@ app.post(
     const u = all("users").find((r) => r.login === login);
     const stored = u?.password || dummyHash;
     const computed = await hash(password, stored.split(".")[0]);
+    const afterNow = Date.now();
+    const currentFail = loginFailures.get(loginKey);
+    if (currentFail && currentFail.lockedUntil > afterNow) {
+      check(false, "Слишком много попыток входа. Попробуйте позже.", 429);
+    }
     const ok =
       !!u &&
       !!u.password &&
@@ -198,13 +207,19 @@ app.post(
       timingSafeEqual(Buffer.from(computed), Buffer.from(stored)) &&
       data.get(u.id) === u;
     if (!ok) {
-      const expiredLock = !!fail && fail.lockedUntil > 0 && fail.lockedUntil <= now;
-      const within = !expiredLock && !!fail && now - fail.firstAt < 15 * 60 * 1000;
-      const count = within ? fail.count + 1 : 1;
-      const lockedUntil = count >= 10 ? now + 5 * 60 * 1000 : 0;
+      const expiredLock =
+        !!currentFail &&
+        currentFail.lockedUntil > 0 &&
+        currentFail.lockedUntil <= afterNow;
+      const within =
+        !expiredLock &&
+        !!currentFail &&
+        afterNow - currentFail.firstAt < 15 * 60 * 1000;
+      const count = within ? currentFail.count + 1 : 1;
+      const lockedUntil = count >= 10 ? afterNow + 5 * 60 * 1000 : 0;
       loginFailures.set(loginKey, {
         count: lockedUntil ? 0 : count,
-        firstAt: lockedUntil || !within ? now : fail.firstAt,
+        firstAt: lockedUntil || !within ? afterNow : currentFail.firstAt,
         lockedUntil,
       });
       check(false, "Неверный логин или пароль", 401);
@@ -268,9 +283,20 @@ routes(app);
 workspace(app, store, events);
 collaboration(app, store, record, (u, id) => {
   const doc = data.get(id);
-  return doc?.kind === "files" && doc.type === "doc"
-    ? rights(data, u, doc).role
-    : "none";
+  if (doc?.kind !== "files" || doc.type !== "doc") return "none";
+  const scope = rights(data, u, doc);
+  if (scope.role === "none") return "none";
+  if (scope.legacy) {
+    if (scope.role === "owner" || scope.role === "edit") {
+      return can(u, "taskEdit")
+        ? "edit"
+        : can(u, "comments")
+          ? "comment"
+          : "view";
+    }
+    if (scope.role === "comment") return can(u, "comments") ? "comment" : "view";
+  }
+  return scope.role;
 });
 app.get("/api/me", (req, res) => res.json({ ...pub(req.user), demo }));
 app.post("/api/logout", (req, res) => {
@@ -357,6 +383,7 @@ function snapshot(u: User) {
     const shared = files.filter((f) => rights(data, x, f).role !== "none");
     const boardIds = shared.filter((f) => f.type === "board").map((f) => f.id);
     if (u.admin || x.id === u.id) return [{ ...pub(x), memberOf, boardIds }];
+    if (x.admin) return [];
     return memberOf.length || shared.length
       ? [{ id: x.id, login: x.login, disabled: x.disabled, memberOf, boardIds }]
       : [];
@@ -453,6 +480,8 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       "Нужна личная сессия",
       403,
     );
+  if (k === "users")
+    check(!req.headers.authorization, "Нужна личная сессия", 403);
   if (method === "DELETE") {
     check(k !== "users", "Отключите аккаунт через PATCH");
     if (k === "columns")
@@ -562,7 +591,12 @@ app.all("/api/:kind{/:id}", async (req, res) => {
     r.admin = b.admin ?? r.admin ?? false;
     r.disabled = b.disabled ?? r.disabled ?? false;
     check(typeof r.admin === "boolean" && typeof r.disabled === "boolean");
-    if (temporary || r.disabled || prev?.admin !== r.admin) {
+    if (
+      temporary ||
+      r.disabled ||
+      prev?.admin !== r.admin ||
+      (!!prev && can(prev, "keys") && !can(r, "keys"))
+    ) {
       revoke(r);
       extra = all("keys")
         .filter((t) => t.owner === id)
@@ -585,6 +619,21 @@ app.all("/api/:kind{/:id}", async (req, res) => {
   } else if (k === "comments") {
     r.task = get(r.task ?? b.task, "tasks").id;
     r.text = str(b.text, 5000);
+    if (!u.admin && !prev) {
+      const now = Date.now();
+      const recent = all("comments").filter(
+        (c) =>
+          c.author === u.id &&
+          c.created &&
+          now - Date.parse(c.created) < 15_000,
+      );
+      check(
+        recent.length < 10 &&
+          !recent.some((c) => now - Date.parse(c.created!) < 1000),
+        "Слишком часто. Подождите пару секунд.",
+        429,
+      );
+    }
     r.author ??= u.id;
     r.created ??= new Date().toISOString();
   } else {

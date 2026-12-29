@@ -157,7 +157,7 @@ export default function MarkdownPreview({ text }: { text: string }) {
             <FileLink href={href}>{children}</FileLink>
           ),
           img: ({ src, alt, title }) =>
-            typeof src === "string" && /^https?:\/\//i.test(src) ? (
+            typeof src === "string" && /^https:\/\//i.test(src) ? (
               <img
                 src={src}
                 title={title}

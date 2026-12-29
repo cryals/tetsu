@@ -22,9 +22,10 @@ function safe(row?: Stored): Stored | null {
   if (!row || row.deleted) return null;
   const { password, secret, ...rest } = row;
   if (rest.kind === "documents") {
-    const { text: _t, updates: _u, ...meta } = rest as Stored & {
+    const { text: _t, updates: _u, threads: _th, ...meta } = rest as Stored & {
       text?: unknown;
       updates?: unknown;
+      threads?: unknown;
     };
     return meta;
   }
@@ -162,6 +163,7 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
     // Never reveal historical bodies or title strings from a revoked file.
     function readable(u: Request["user"], entry: Entry) {
       if (u.admin) return true;
+      if (entry.category === "click") return false;
       const scope = rights(data, u, data.get(entry.space!));
       if (scope.role === "none") return false;
       if (scope.role === "owner") return true;
@@ -210,6 +212,7 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
             return (
               !row ||
               !["tasks", "columns", "tags", "comments"].includes(row.kind!) ||
+              (row.kind === "comments" && row.author !== req.user.id) ||
               !canChange(
                 data,
                 req.user,

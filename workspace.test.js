@@ -235,8 +235,15 @@ test("workspace inheritance, file-only access, notifications and revocation", as
   const hiddenAfter = await admin("GET", "files/" + board.id);
   assert.equal(hiddenAfter.order, hiddenBefore.order);
   assert.equal(hiddenAfter.updated, hiddenBefore.updated);
-  // Invite by exact login works
-  const invitedList = await guest("POST", "access/" + owned.id, {
+  // Non-space-owner cannot invite an outsider without access to the space
+  await guest(
+    "POST",
+    "access/" + owned.id,
+    { login: "stranger", role: "view" },
+    404,
+  );
+  // Space owner/admin can invite by exact login
+  const invitedList = await admin("POST", "access/" + owned.id, {
     login: "stranger",
     role: "view",
   });

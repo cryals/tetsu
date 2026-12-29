@@ -72,7 +72,7 @@ export function rights(data: Db, u: Stored, target?: Stored): Scope {
     return u.id === file?.owner ? owner : { role: grant };
   }
   if (!allowed(u, space.id)) return hidden;
-  if (u.id === file?.owner) return owner;
+  if (u.id === file?.owner) return { role: "owner", legacy: true };
   const role =
     can(u, "taskEdit") || can(u, "taskCreate")
       ? "edit"
@@ -106,8 +106,10 @@ export function canChange(data: Db, u: User, r: Stored, method: string) {
     return false;
   return canAt(u, flag, scope);
 }
-function editable(scope: Scope) {
-  return scope.role === "owner" || scope.role === "edit";
+function editable(scope: Scope, u?: User, flag: "taskEdit" | "columnCreate" = "taskEdit") {
+  if (scope.role !== "owner" && scope.role !== "edit") return false;
+  if (scope.legacy && u) return can(u, flag);
+  return true;
 }
 export function notice(user: string, space: string, text: string, file = "") {
   return make("notices", {
@@ -208,17 +210,29 @@ export function workspace(
       out.parent = "";
     return { ...out, ...rights(data, u, r) };
   };
-  const members = (r: Stored, viewer: User) =>
-    all("users")
+  const members = (r: Stored, viewer: User) => {
+    const spaceId = r.kind === "spaces" ? r.id : r.space!;
+    const spaceOwner = data.get(spaceId)?.owner;
+    return all("users")
       .filter((x) => !x.disabled)
+      .filter(
+        (x) =>
+          viewer.admin ||
+          !x.admin ||
+          x.id === viewer.id ||
+          x.id === r.owner ||
+          x.id === spaceOwner ||
+          !!r.grants?.[x.id],
+      )
       .map((x) => ({
         id: x.id,
         login: x.login,
-        admin: !!x.admin,
+        admin: viewer.admin ? !!x.admin : false,
         ...rights(data, x, r),
         override: r.grants?.[x.id] ?? null,
       }))
       .filter((x) => viewer.admin || x.role !== "none" || x.override !== null);
+  };
   app.get("/api/access/:id", (req, res) => {
     const r = target(req.params.id);
     check(
@@ -236,7 +250,11 @@ export function workspace(
       keyGenerator: (req) => req.user?.id || "anon",
     }),
     (req, res) => {
+    check(!req.headers.authorization, "Нужна личная сессия", 403);
     const r = target(String(req.params.id));
+    const space = r.kind === "spaces" ? r.id : r.space!;
+    const spaceRow = data.get(space);
+    const isSpaceOwner = req.user.id === spaceRow?.owner;
     check(
       rights(data, req.user, r).role === "owner",
       "Только владелец может управлять доступом",
@@ -253,15 +271,21 @@ export function workspace(
                 x.login?.toLowerCase() === login.trim().toLowerCase(),
             )
           : undefined;
-    const space = r.kind === "spaces" ? r.id : r.space!;
     const isPrivileged =
       !!invited &&
       (!!invited.admin ||
         invited.id === r.owner ||
-        invited.id === data.get(space)?.owner);
+        invited.id === spaceRow?.owner);
+    const inSpace =
+      !!invited &&
+      (r.kind === "spaces" || rights(data, invited, spaceRow).role !== "none");
     if (!req.user.admin) {
       check(
-        invited?.kind === "users" && !invited.disabled && !isPrivileged,
+        invited?.kind === "users" &&
+          !invited.disabled &&
+          !isPrivileged &&
+          (isSpaceOwner || inSpace) &&
+          !(role === null && !r.grants?.[invited.id]),
         "Участник не найден или его доступ нельзя изменить",
         404,
       );
@@ -316,7 +340,7 @@ export function workspace(
         "Укажите папку этого пространства",
       );
     check(
-      editable(rights(data, u, dest)),
+      editable(rights(data, u, dest), u, "columnCreate"),
       "Нет прав на создание в этой папке",
       403,
     );
@@ -393,7 +417,7 @@ export function workspace(
       u = req.user;
     check(r.kind === "files");
     const access = rights(data, u, r);
-    check(editable(access), "Только чтение", 403);
+    check(editable(access, u, "taskEdit"), "Только чтение", 403);
     const { parent = r.parent, name = r.name, order = r.order } = req.body;
     check(typeof parent === "string");
     check(
@@ -472,7 +496,8 @@ export function workspace(
       .filter(
         (user) =>
           user.id !== req.user.id &&
-          text.includes("@" + user.login) &&
+          !!user.login &&
+          hasMention(text, user.login) &&
           rights(data, user, r).role !== "none",
       )
       .map((user) =>
@@ -482,7 +507,14 @@ export function workspace(
           req.user.login + " упомянул вас в чате «" + r.name + "»",
         ),
       );
-    record(req, "Сообщение в чате", [message, ...mentions]);
+    const spaceChat = all("chat")
+      .filter((m) => m.space === r.id)
+      .sort(byTime);
+    const pruneChat =
+      spaceChat.length >= 1000
+        ? spaceChat.slice(0, spaceChat.length - 999).map(remove)
+        : [];
+    record(req, "Сообщение в чате", [message, ...mentions, ...pruneChat]);
     res.status(201).json(message);
   });
   app.post("/api/chat/:space/read", (req, res) => {

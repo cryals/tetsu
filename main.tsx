@@ -608,8 +608,9 @@ function App() {
         {t.description && (
           <p>
             {t.description
+              .slice(0, 600)
               .replace(
-                /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+                /\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]/g,
                 (_, target, label) =>
                   label ||
                   String(target)
@@ -618,7 +619,7 @@ function App() {
                     .pop()!
                     .replace(/\.md$/i, ""),
               )
-              .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+              .replace(/!?\[([^\[\]]*)\]\([^()]*\)/g, "$1")
               .replace(/[*#_`~]/g, "")}
           </p>
         )}

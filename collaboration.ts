@@ -314,6 +314,8 @@ export function collaboration(
     }
     if (resolved !== undefined) {
       check(typeof resolved === "boolean" && thread && text === undefined);
+      if (!req.user.admin)
+        checkDocCommentSpam(req.user.id, doc.id + ":resolve", String(resolved));
       target.resolved = resolved;
     } else {
       check(typeof text === "string" && text.trim() && text.length <= 4000);

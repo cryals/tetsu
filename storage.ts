@@ -57,20 +57,39 @@ export async function openStore(dir: string, config: PoolOptions | null) {
   const maxNoiseLogs = Math.max(500, Math.min(10000, Math.floor(maxLogs / 5)));
   let logWrites = 0;
   const noiseCond =
-    "(json_extract(body,'$.category')='click' OR json_extract(body,'$.action') IN ('Чтение','Сообщение в чате'))";
-  const pruneNoiseLogsStmt = db.prepare(
-    `DELETE FROM items WHERE id IN (
-      SELECT id FROM items WHERE id LIKE 'log:%' AND ${noiseCond}
-      ORDER BY json_extract(body,'$.at') DESC, id DESC
-      LIMIT -1 OFFSET ?
-    )`,
-  );
-  const pruneCoreLogsStmt = db.prepare(
-    `DELETE FROM items WHERE id IN (
-      SELECT id FROM items WHERE id LIKE 'log:%' AND NOT ${noiseCond}
-      ORDER BY json_extract(body,'$.at') DESC, id DESC
-      LIMIT -1 OFFSET ?
-    )`,
+    "(json_extract(body,'$.category')='click' OR json_extract(body,'$.action') IN ('Чтение','Сообщение в чате','Обсуждение закрыто','Обсуждение открыто','Порядок файлов','Удаление сообщения в чате'))";
+  const pruneNoiseLogsStmt = pool
+    ? db.prepare(
+        `UPDATE items SET body = NULL, dirty = 1, seq = seq + 1 WHERE id IN (
+          SELECT id FROM items WHERE id LIKE 'log:%' AND body IS NOT NULL AND ${noiseCond}
+          ORDER BY json_extract(body,'$.at') DESC, id DESC
+          LIMIT -1 OFFSET ?
+        )`,
+      )
+    : db.prepare(
+        `DELETE FROM items WHERE id IN (
+          SELECT id FROM items WHERE id LIKE 'log:%' AND ${noiseCond}
+          ORDER BY json_extract(body,'$.at') DESC, id DESC
+          LIMIT -1 OFFSET ?
+        )`,
+      );
+  const pruneCoreLogsStmt = pool
+    ? db.prepare(
+        `UPDATE items SET body = NULL, dirty = 1, seq = seq + 1 WHERE id IN (
+          SELECT id FROM items WHERE id LIKE 'log:%' AND body IS NOT NULL AND NOT ${noiseCond}
+          ORDER BY json_extract(body,'$.at') DESC, id DESC
+          LIMIT -1 OFFSET ?
+        )`,
+      )
+    : db.prepare(
+        `DELETE FROM items WHERE id IN (
+          SELECT id FROM items WHERE id LIKE 'log:%' AND NOT ${noiseCond}
+          ORDER BY json_extract(body,'$.at') DESC, id DESC
+          LIMIT -1 OFFSET ?
+        )`,
+      );
+  const purgeAckedLogTombstones = db.prepare(
+    "DELETE FROM items WHERE id LIKE 'log:%' AND body IS NULL AND dirty = 0",
   );
   function commit(...rows: (Stored | Entry)[]) {
     transaction(() =>
@@ -164,6 +183,8 @@ export async function openStore(dir: string, config: PoolOptions | null) {
         );
         transaction(() => rows.forEach((r) => ack.run(r.id, r.seq)));
       }
+      await pool!.query("DELETE FROM board_items WHERE id LIKE 'log:%' AND body IS NULL");
+      purgeAckedLogTombstones.run();
     })();
     try {
       await running;
