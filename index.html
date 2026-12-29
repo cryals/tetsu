@@ -7,22 +7,15 @@
   data-swk-shape="nano"
 >
   <head>
-    <script>
-      const dark = matchMedia("(prefers-color-scheme: dark)");
-      function syncMode() {
-        document.documentElement.dataset.swkMode = dark.matches
-          ? "dark"
-          : "light";
-      }
-      dark.addEventListener("change", syncMode);
-      syncMode();
-    </script>
+    <script src="/theme-init.js"></script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="/docs/assets/favicon.svg" />
     <link
       rel="stylesheet"
       href="https://tetunori.github.io/fluent-emoji-webfont/dist/FluentEmojiColor.css"
+      integrity="sha384-NYzrUfdHY1MkR87OlqOoJCnF8PkEZrnkZhsRNDjbKx4IhoPBOAaIaw/G9yzNNmt6"
+      crossorigin="anonymous"
     />
     <title>tetsu · Рабочее пространство</title>
   </head>

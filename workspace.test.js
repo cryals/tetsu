@@ -95,7 +95,10 @@ test("workspace inheritance, file-only access, notifications and revocation", as
     login: "admin",
     password: env.ADMIN_PASSWORD,
   });
-  await admin("POST", "password", { password: "new-secret-123" });
+  await admin("POST", "password", {
+    current: env.ADMIN_PASSWORD,
+    password: "new-secret-123",
+  });
   const user = await admin(
     "POST",
     "users",
@@ -103,7 +106,10 @@ test("workspace inheritance, file-only access, notifications and revocation", as
     201,
   );
   await guest("POST", "login", { login: "guest", password: user.temporary });
-  await guest("POST", "password", { password: "my-password" });
+  await guest("POST", "password", {
+    current: user.temporary,
+    password: "my-password",
+  });
   assert.deepEqual((await guest("GET", "board")).spaces, []);
   const initial = await admin("GET", "board");
   const space = initial.spaces[0].id;
@@ -189,13 +195,62 @@ test("workspace inheritance, file-only access, notifications and revocation", as
     { name: "Mine", space, parent: folder.id, type: "doc" },
     201,
   );
+  await guest("PUT", "documents/" + owned.id, {
+    version: 0,
+    text: "SecretDocBody",
+  });
+  // Non-admin file owner cannot enumerate unrelated users via GET /api/access/:id
+  const hiddenUser = await admin(
+    "POST",
+    "users",
+    { login: "stranger", permissions: ["view"] },
+    201,
+  );
+  const ownedMembers = await guest("GET", "access/" + owned.id);
+  assert.equal(
+    ownedMembers.some((m) => m.id === hiddenUser.id),
+    false,
+  );
+  // Non-admin cannot distinguish admin accounts from nonexistent logins via POST /api/access/:id
+  const errAdmin = await guest(
+    "POST",
+    "access/" + owned.id,
+    { login: "admin", role: "view" },
+    404,
+  );
+  const errMissing = await guest(
+    "POST",
+    "access/" + owned.id,
+    { login: "no-such-user", role: "view" },
+    404,
+  );
+  assert.equal(errAdmin.error, errMissing.error);
+  // Reorder skips files hidden from the caller
+  const hiddenBefore = await admin("GET", "files/" + board.id);
+  await guest("POST", "files/reorder", {
+    space,
+    parent: folder.id,
+    ids: [owned.id, doc.id],
+  });
+  const hiddenAfter = await admin("GET", "files/" + board.id);
+  assert.equal(hiddenAfter.order, hiddenBefore.order);
+  assert.equal(hiddenAfter.updated, hiddenBefore.updated);
+  // Invite by exact login works
+  const invitedList = await guest("POST", "access/" + owned.id, {
+    login: "stranger",
+    role: "view",
+  });
+  assert.ok(invitedList.some((m) => m.id === hiddenUser.id && m.role === "view"));
+  // Revoking folder and space access revokes access even to files created by guest
   await share(folder.id, "none");
   await share(space, "none");
-  assert.deepEqual(
-    (await guest("GET", "board")).files.map((x) => [x.id, x.parent, x.role]),
-    [[owned.id, "", "owner"]],
-  );
-  await guest("GET", "access/" + owned.id);
-  await guest("DELETE", "files/" + owned.id, {});
+  assert.deepEqual((await guest("GET", "board")).files, []);
   assert.deepEqual((await guest("GET", "board")).spaces, []);
+  await guest("GET", "access/" + owned.id, undefined, 403);
+  await guest("PUT", "documents/" + owned.id, { version: 1, text: "nope" }, 403);
+  await guest("DELETE", "files/" + owned.id, {}, 403);
+  // Deleting a document does not leak its body into the audit log
+  await admin("DELETE", "files/" + owned.id, {});
+  const auditAfterDelete = JSON.stringify(await admin("GET", "audit"));
+  assert.equal(auditAfterDelete.includes("SecretDocBody"), false);
 });

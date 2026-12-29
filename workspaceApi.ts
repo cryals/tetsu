@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { rateLimit } from "express-rate-limit";
 import type { audit } from "./audit.ts";
 import type { Stored, User, Scope } from "./models.ts";
 import { allowed, can, canAt, flagFor } from "./permissions.ts";
@@ -55,15 +56,23 @@ export function rights(data: Db, u: Stored, target?: Stored): Scope {
   const file = target.kind === "files" ? target : undefined;
   const space = file ? data.get(file.space!) : target;
   if (space?.kind !== "spaces") return hidden;
-  if (u.admin || u.id === space.owner || u.id === file?.owner) return owner;
-  // Only an explicit folder grant cascades, never ownership of someone else's files.
+  if (u.admin || u.id === space.owner) return owner;
+  // Only an explicit folder grant cascades; explicit "none" or missing space/folder
+  // access revokes access even for files the user previously created.
   for (let f = file; f; f = f.parent ? data.get(f.parent) : undefined) {
     const grant = f.grants?.[u.id];
-    if (grant) return { role: grant };
+    if (grant) {
+      if (grant === "none") return hidden;
+      return u.id === file?.owner ? owner : { role: grant };
+    }
   }
   const grant = space.grants?.[u.id];
-  if (grant) return { role: grant };
+  if (grant) {
+    if (grant === "none") return hidden;
+    return u.id === file?.owner ? owner : { role: grant };
+  }
   if (!allowed(u, space.id)) return hidden;
+  if (u.id === file?.owner) return owner;
   const role =
     can(u, "taskEdit") || can(u, "taskCreate")
       ? "edit"
@@ -113,6 +122,21 @@ export function notice(user: string, space: string, text: string, file = "") {
 const REACTION_EMOJIS = new Set(["❤️", "👍", "👎", "🖕", "🦄"]);
 const chatRate = new Map<string, { times: number[]; lastText: string; lastAt: number }>();
 const reactRate = new Map<string, number[]>();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of chatRate) if (now - v.lastAt > 60_000) chatRate.delete(k);
+  for (const [k, v] of reactRate) {
+    const recent = v.filter((t) => now - t < 5_000);
+    if (recent.length) reactRate.set(k, recent);
+    else reactRate.delete(k);
+  }
+}, 60_000).unref();
+
+function hasMention(text: string, login: string) {
+  if (!login) return false;
+  const escaped = login.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}_])@${escaped}(?=$|[^\\p{L}\\p{N}_])`, "u").test(text);
+}
 
 function checkChatSpam(userId: string, spaceId: string, text: string) {
   const now = Date.now();
@@ -184,7 +208,7 @@ export function workspace(
       out.parent = "";
     return { ...out, ...rights(data, u, r) };
   };
-  const members = (r: Stored) =>
+  const members = (r: Stored, viewer: User) =>
     all("users")
       .filter((x) => !x.disabled)
       .map((x) => ({
@@ -193,7 +217,8 @@ export function workspace(
         admin: !!x.admin,
         ...rights(data, x, r),
         override: r.grants?.[x.id] ?? null,
-      }));
+      }))
+      .filter((x) => viewer.admin || x.role !== "none" || x.override !== null);
   app.get("/api/access/:id", (req, res) => {
     const r = target(req.params.id);
     check(
@@ -201,41 +226,68 @@ export function workspace(
       "Только владелец может управлять доступом",
       403,
     );
-    res.json(members(r));
+    res.json(members(r, req.user));
   });
-  app.post("/api/access/:id", (req, res) => {
-    const r = target(req.params.id);
+  app.post(
+    "/api/access/:id",
+    rateLimit({
+      windowMs: 60000,
+      limit: 30,
+      keyGenerator: (req) => req.user?.id || "anon",
+    }),
+    (req, res) => {
+    const r = target(String(req.params.id));
     check(
       rights(data, req.user, r).role === "owner",
       "Только владелец может управлять доступом",
       403,
     );
-    const { user, role } = req.body;
-    const invited = data.get(user);
-    check(
-      invited?.kind === "users" && !invited.disabled,
-      "Участник не найден",
-      404,
-    );
+    const { user, login, role } = req.body;
+    const invited =
+      typeof user === "string"
+        ? data.get(user)
+        : typeof login === "string" && login.trim()
+          ? all("users").find(
+              (x) =>
+                !x.disabled &&
+                x.login?.toLowerCase() === login.trim().toLowerCase(),
+            )
+          : undefined;
     const space = r.kind === "spaces" ? r.id : r.space!;
-    check(
-      !invited.admin && user !== r.owner && user !== data.get(space)?.owner,
-      "Нельзя менять доступ владельца",
-    );
+    const isPrivileged =
+      !!invited &&
+      (!!invited.admin ||
+        invited.id === r.owner ||
+        invited.id === data.get(space)?.owner);
+    if (!req.user.admin) {
+      check(
+        invited?.kind === "users" && !invited.disabled && !isPrivileged,
+        "Участник не найден или его доступ нельзя изменить",
+        404,
+      );
+    } else {
+      check(
+        invited?.kind === "users" && !invited.disabled,
+        "Участник не найден",
+        404,
+      );
+      check(!isPrivileged, "Нельзя менять доступ владельца");
+    }
+    const userId = invited.id;
     check(
       role === null || ["none", "view", "comment", "edit"].includes(role),
       "Неизвестная роль",
     );
     const grants = { ...r.grants };
-    if (role === null) delete grants[user];
-    else grants[user] = role;
+    if (role === null) delete grants[userId];
+    else grants[userId] = role;
     const next = { ...r, grants };
     const updates: Stored[] = [next];
     const level = rights(data, invited, next).role;
     if (level !== "none" && level !== rights(data, invited, r).role)
       updates.push(
         notice(
-          user,
+          userId,
           space,
           req.user.login + " открыл доступ к «" + r.name + "»",
           r.kind === "files" ? r.id : "",
@@ -247,7 +299,7 @@ export function workspace(
       updates,
       invited.login + " · " + (role ?? "наследовать"),
     );
-    res.json(members(next));
+    res.json(members(next, req.user));
   });
   function destination(
     u: User,
@@ -307,7 +359,10 @@ export function workspace(
     const unique = [...new Set(ids as string[])];
     check(unique.length === ids.length, "Дублирующиеся идентификаторы файлов");
     const siblings = all("files").filter(
-      (f) => f.space === space && (f.parent || "") === parent,
+      (f) =>
+        f.space === space &&
+        (f.parent || "") === parent &&
+        rights(data, req.user, f).role !== "none",
     );
     const byId = new Map(siblings.map((f) => [f.id, f]));
     const ordered: Stored[] = [];

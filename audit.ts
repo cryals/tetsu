@@ -18,9 +18,20 @@ const labels: Record<string, string> = {
   chat: "Чат",
   documents: "Документ",
 };
-function safe(row?: Stored) {
+function safe(row?: Stored): Stored | null {
   if (!row || row.deleted) return null;
   const { password, secret, ...rest } = row;
+  if (rest.kind === "documents") {
+    const { text: _t, updates: _u, ...meta } = rest as Stored & {
+      text?: unknown;
+      updates?: unknown;
+    };
+    return meta;
+  }
+  if (rest.kind === "chat") {
+    const { text: _t, ...meta } = rest;
+    return meta;
+  }
   return rest;
 }
 export function audit(store: Awaited<ReturnType<typeof openStore>>) {
@@ -81,6 +92,10 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
       reversible:
         category === "change" &&
         changes.length > 0 &&
+        changes.every((c) => {
+          const kind = (c.after || c.before)?.kind;
+          return kind !== "documents" && kind !== "chat";
+        }) &&
         changes.some((c) => !isDeepStrictEqual(c.before, c.after)),
       search: [
         u.login,
@@ -116,7 +131,11 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
   function routes(app: Express) {
     app.post(
       "/api/click",
-      rateLimit({ limit: 300, windowMs: 60000 }),
+      rateLimit({
+        limit: 120,
+        windowMs: 60000,
+        keyGenerator: (req) => req.user?.id || "anon",
+      }),
       (req, res) => {
         const { target, context } = req.body;
         if (

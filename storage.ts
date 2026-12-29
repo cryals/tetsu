@@ -49,18 +49,58 @@ export async function openStore(dir: string, config: PoolOptions | null) {
       .all()
       .map((r) => [String(r.id), JSON.parse(String(r.body))]),
   );
+  const keysBySecret = new Map<string, Stored>();
+  for (const r of data.values()) {
+    if (r.kind === "keys" && r.secret) keysBySecret.set(r.secret, r);
+  }
+  const maxLogs = Math.max(1000, Number(process.env.AUDIT_MAX_ENTRIES) || 50000);
+  const maxNoiseLogs = Math.max(500, Math.min(10000, Math.floor(maxLogs / 5)));
+  let logWrites = 0;
+  const noiseCond =
+    "(json_extract(body,'$.category')='click' OR json_extract(body,'$.action') IN ('Чтение','Сообщение в чате'))";
+  const pruneNoiseLogsStmt = db.prepare(
+    `DELETE FROM items WHERE id IN (
+      SELECT id FROM items WHERE id LIKE 'log:%' AND ${noiseCond}
+      ORDER BY json_extract(body,'$.at') DESC, id DESC
+      LIMIT -1 OFFSET ?
+    )`,
+  );
+  const pruneCoreLogsStmt = db.prepare(
+    `DELETE FROM items WHERE id IN (
+      SELECT id FROM items WHERE id LIKE 'log:%' AND NOT ${noiseCond}
+      ORDER BY json_extract(body,'$.at') DESC, id DESC
+      LIMIT -1 OFFSET ?
+    )`,
+  );
   function commit(...rows: (Stored | Entry)[]) {
     transaction(() =>
       rows.forEach((r) =>
         save.run(r.id, "deleted" in r && r.deleted ? null : JSON.stringify(r)),
       ),
     );
-    for (const r of rows)
-      if (!r.id.startsWith("log:"))
-        "deleted" in r && r.deleted ? data.delete(r.id) : data.set(r.id, r);
+    let wroteLog = false;
+    for (const r of rows) {
+      if (r.id.startsWith("log:")) {
+        wroteLog = true;
+        continue;
+      }
+      const row = r as Stored;
+      const prev = data.get(row.id);
+      if (prev?.kind === "keys" && prev.secret) keysBySecret.delete(prev.secret);
+      if (row.deleted) {
+        data.delete(row.id);
+      } else {
+        data.set(row.id, row);
+        if (row.kind === "keys" && row.secret) keysBySecret.set(row.secret, row);
+      }
+    }
+    if (wroteLog && ++logWrites % 200 === 0) {
+      pruneNoiseLogsStmt.run(maxNoiseLogs);
+      pruneCoreLogsStmt.run(maxLogs);
+    }
   }
   db.exec(
-    "CREATE INDEX IF NOT EXISTS queue_dirty ON items(dirty); CREATE INDEX IF NOT EXISTS log_time ON items(json_extract(body,'$.at') DESC,id DESC) WHERE id LIKE 'log:%'",
+    "CREATE INDEX IF NOT EXISTS queue_dirty ON items(dirty); CREATE INDEX IF NOT EXISTS log_time ON items(json_extract(body,'$.at') DESC,id DESC) WHERE id LIKE 'log:%'; CREATE INDEX IF NOT EXISTS log_space_time ON items(json_extract(body,'$.space'),json_extract(body,'$.at') DESC,id DESC) WHERE id LIKE 'log:%'",
   );
   function history(
     id: string,
@@ -78,6 +118,8 @@ export async function openStore(dir: string, config: PoolOptions | null) {
             .get(id)?.body || "null",
         ),
       );
+    const cappedOffset = Math.min(Math.max(0, offset), 10000);
+    const maxScan = visible ? cappedOffset + 5000 : 50;
     const matching = db
       .prepare(
         `SELECT body FROM items WHERE id LIKE 'log:%'
@@ -92,15 +134,16 @@ export async function openStore(dir: string, config: PoolOptions | null) {
         category,
         search,
         search.toLowerCase(),
-        visible ? -1 : 50,
-        visible ? 0 : offset,
+        maxScan,
+        visible ? 0 : cappedOffset,
       );
     const result: Entry[] = [];
+    let skip = cappedOffset;
     for (const row of matching) {
       const entry = JSON.parse(String(row.body)) as Entry;
       if (visible && !visible(entry)) continue;
-      if (visible && offset > 0) {
-        offset--;
+      if (visible && skip > 0) {
+        skip--;
         continue;
       }
       result.push(entry);
@@ -134,6 +177,7 @@ export async function openStore(dir: string, config: PoolOptions | null) {
   );
   return {
     data,
+    keyBySecret: (secret: string) => keysBySecret.get(secret),
     history,
     creator(space: string) {
       return db

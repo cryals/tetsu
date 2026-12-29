@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN npm ci
 COPY index.html *.tsx *.ts tsconfig.json *.css ./
 COPY kit ./kit
+COPY public ./public
 COPY docs/assets ./docs/assets
 
 RUN npm run build && npm prune --omit=dev

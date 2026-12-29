@@ -99,10 +99,14 @@ export function AccessPanel({
     fail("");
     try {
       const list: AccessMember[] = await api(path, {
-        user: chosen.id,
+        ...(chosen.id ? { user: chosen.id } : { login: chosen.login }),
         role: choice,
       });
-      const result = list.find((u) => u.id === chosen.id);
+      const result = list.find(
+        (u) =>
+          (chosen.id && u.id === chosen.id) ||
+          u.login.toLowerCase() === chosen.login.toLowerCase(),
+      );
       setMembers(list);
       report(
         chosen.login +
@@ -150,7 +154,37 @@ export function AccessPanel({
             )}
             <div className="ws-members">
               {!members && !error && <p>Загрузка…</p>}
-              {rows?.length === 0 && <p>Никого не найдено</p>}
+              {rows?.length === 0 && !query.trim() && <p>Никого не найдено</p>}
+              {query.trim() &&
+                members &&
+                !members.some(
+                  (u) => u.login.toLowerCase() === query.trim().toLowerCase(),
+                ) && (
+                  <button
+                    type="button"
+                    className="ws-member"
+                    onClick={() => {
+                      pick({
+                        id: "",
+                        login: query.trim(),
+                        admin: false,
+                        role: "none",
+                        override: null,
+                      });
+                      choose("view");
+                      fail("");
+                      report("");
+                    }}
+                  >
+                    <span className="ws-initial">{initials(query.trim())}</span>
+                    <span className="ws-label">
+                      {query.trim()}
+                      <small>Пригласить по точному логину</small>
+                    </span>
+                    <span>Пригласить</span>
+                    <Icon name="chevron_right" />
+                  </button>
+                )}
               {rows?.map((u) => (
                 <button
                   type="button"

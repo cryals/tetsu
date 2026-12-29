@@ -46,7 +46,7 @@ const store = await openStore(
       }
     : null,
 );
-const { data, commit, close } = store;
+const { data, commit, close, keyBySecret } = store;
 const events = audit(store);
 const { record, change, routes } = events;
 const all = (k: string) => [...data.values()].filter((r) => r.kind === k);
@@ -56,6 +56,19 @@ const hash = async (p: string, salt = random()) =>
   salt +
   "." +
   ((await promisify(scrypt)(p, salt, 64)) as Buffer).toString("hex");
+const dummyHash = await hash(random());
+const secureCookie = !demo && env.SECURE_COOKIE === "true";
+const cookieName = secureCookie ? "__Host-sid" : "sid";
+const SESSION_MAX_MS = 86_400_000;
+const SESSION_IDLE_MS = 2 * 60 * 60 * 1000;
+const cookiePattern = new RegExp(`(?:^|; *)${cookieName}=([^;]+)`);
+function validLoginChars(login: string) {
+  if (/[\p{Cc}\p{Cf}]/u.test(login)) return false;
+  for (const word of login.split(/\s+/)) {
+    if (/[A-Za-z]/.test(word) && /[\u0400-\u04FF]/.test(word)) return false;
+  }
+  return true;
+}
 if (!data.size) {
   if (
     !demo &&
@@ -76,9 +89,15 @@ if (!data.size) {
   commit(...(demo ? sample(admin) : [admin, ...space("Основное", admin.id)]));
 }
 migrate(store);
-const sessions = new Map();
+const sessions = new Map<string, { user: string; until: number; lastSeen: number }>();
+const loginFailures = new Map<string, { count: number; firstAt: number; lockedUntil: number }>();
 setInterval(() => {
-  for (const [id, s] of sessions) if (s.until < Date.now()) sessions.delete(id);
+  const now = Date.now();
+  for (const [id, s] of sessions)
+    if (s.until < now || now - s.lastSeen > SESSION_IDLE_MS) sessions.delete(id);
+  for (const [k, f] of loginFailures)
+    if (now - f.firstAt > 15 * 60 * 1000 && f.lockedUntil < now)
+      loginFailures.delete(k);
 }, 600000).unref();
 function get(id: string, k: string) {
   const r = data.get(id);
@@ -90,19 +109,51 @@ function revoke(u: Stored) {
 }
 function start(res: Response, u: Stored) {
   const token = random();
-  sessions.set(token, { user: u.id, until: Date.now() + 86400000 });
-  res.cookie("sid", token, {
+  const now = Date.now();
+  sessions.set(token, { user: u.id, until: now + SESSION_MAX_MS, lastSeen: now });
+  res.cookie(cookieName, token, {
     httpOnly: true,
     sameSite: "strict",
-    secure: !demo && env.SECURE_COOKIE === "true",
-    maxAge: 86400000,
+    secure: secureCookie,
+    path: "/",
+    maxAge: SESSION_MAX_MS,
   });
   return res.json({ ...pub(u), demo });
 }
 if (env.TRUST_PROXY === "1" && !demo) app.set("trust proxy", 1);
 app.disable("x-powered-by");
-app.use("/api/documents", express.json({ limit: "2mb" }));
-app.use("/api", express.json({ limit: "128kb" }), (req, res, next) => {
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (secureCookie) {
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
+  }
+  res.setHeader(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline' https://tetunori.github.io",
+      "img-src 'self' https: data:",
+      "font-src 'self' data: https://tetunori.github.io",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+    ].join("; "),
+  );
+  next();
+});
+const json128 = express.json({ limit: "128kb" });
+const json2m = express.json({ limit: "2mb" });
+app.use("/api", rateLimit({ windowMs: 60000, limit: 600 }));
+app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET")
     check(
@@ -110,28 +161,55 @@ app.use("/api", express.json({ limit: "128kb" }), (req, res, next) => {
       "Нужен X-Board: 1",
       403,
     );
-  req.body ??= {};
-  check(typeof req.body === "object" && !Array.isArray(req.body));
-  next();
+  if (req.path.startsWith("/documents")) return next();
+  json128(req, res, (err) => {
+    if (err) return next(err);
+    req.body ??= {};
+    check(typeof req.body === "object" && !Array.isArray(req.body));
+    next();
+  });
 });
 app.post(
   "/api/login",
   rateLimit({ windowMs: 60000, limit: 30 }),
   async (req, res) => {
     const { login, password } = req.body;
-    const u = all("users").find((r) => r.login === login);
     check(
-      typeof password === "string" &&
-        u?.password &&
-        !u.disabled &&
-        timingSafeEqual(
-          Buffer.from(await hash(password, u.password!.split(".")[0])),
-          Buffer.from(u.password),
-        ) &&
-        data.get(u.id) === u,
+      typeof login === "string" &&
+        typeof password === "string" &&
+        login.length <= 256 &&
+        password.length <= 256,
       "Неверный логин или пароль",
       401,
     );
+    const now = Date.now();
+    const loginKey = login.trim().toLocaleLowerCase() + "\0" + (req.ip || "");
+    const fail = loginFailures.get(loginKey);
+    if (fail && fail.lockedUntil > now) {
+      check(false, "Слишком много попыток входа. Попробуйте позже.", 429);
+    }
+    const u = all("users").find((r) => r.login === login);
+    const stored = u?.password || dummyHash;
+    const computed = await hash(password, stored.split(".")[0]);
+    const ok =
+      !!u &&
+      !!u.password &&
+      !u.disabled &&
+      timingSafeEqual(Buffer.from(computed), Buffer.from(stored)) &&
+      data.get(u.id) === u;
+    if (!ok) {
+      const expiredLock = !!fail && fail.lockedUntil > 0 && fail.lockedUntil <= now;
+      const within = !expiredLock && !!fail && now - fail.firstAt < 15 * 60 * 1000;
+      const count = within ? fail.count + 1 : 1;
+      const lockedUntil = count >= 10 ? now + 5 * 60 * 1000 : 0;
+      loginFailures.set(loginKey, {
+        count: lockedUntil ? 0 : count,
+        firstAt: lockedUntil || !within ? now : fail.firstAt,
+        lockedUntil,
+      });
+      check(false, "Неверный логин или пароль", 401);
+    }
+    loginFailures.delete(loginKey);
     req.user = u as User;
     record(req, "Вход");
     start(res, u);
@@ -145,29 +223,30 @@ if (demo)
     ),
   );
 app.use("/api", (req, res, next) => {
-  const sid = req.headers.cookie?.match(/(?:^|; *)sid=([^;]+)/)?.[1],
-    session = sessions.get(sid),
-    auth = req.get("Authorization");
+  const sid = req.headers.cookie?.match(cookiePattern)?.[1],
+    session = sid ? sessions.get(sid) : undefined,
+    auth = req.get("Authorization"),
+    now = Date.now();
+  const key =
+    auth && auth.startsWith("Bearer ")
+      ? keyBySecret(digest(auth.slice(7)))
+      : undefined;
+  const activeSession =
+    session && session.until > now && now - session.lastSeen <= SESSION_IDLE_MS
+      ? session
+      : undefined;
   const u = data.get(
-    auth
-      ? all("keys").find(
-          (k) =>
-            auth.startsWith("Bearer ") && k.secret === digest(auth.slice(7)),
-        )?.owner
-      : session?.until > Date.now()
-        ? session.user
-        : null,
+    auth ? key?.owner ?? "" : activeSession ? activeSession.user : "",
   );
   check(
     u && !u.disabled && (!auth || can(u, "keys")),
     "Войдите в аккаунт",
     401,
   );
+  if (activeSession && !auth) activeSession.lastSeen = now;
   req.user = u as User;
   if (auth) {
-    req.keyName = all("keys").find(
-      (k) => k.secret === digest(auth.slice(7)),
-    )?.name;
+    req.keyName = key?.name;
     if (req.method === "GET" && !req.path.startsWith("/audit"))
       record(req, "Чтение", [], req.path.slice(0, 200));
   }
@@ -178,6 +257,11 @@ app.use("/api", (req, res, next) => {
       "Смените пароль",
       403,
     );
+  next();
+});
+app.use("/api/documents", json2m, (req, res, next) => {
+  req.body ??= {};
+  check(typeof req.body === "object" && !Array.isArray(req.body));
   next();
 });
 routes(app);
@@ -191,34 +275,53 @@ collaboration(app, store, record, (u, id) => {
 app.get("/api/me", (req, res) => res.json({ ...pub(req.user), demo }));
 app.post("/api/logout", (req, res) => {
   record(req, "Выход");
-  sessions.delete(req.sid);
-  res.clearCookie("sid").json({ ok: true });
+  if (req.sid) sessions.delete(req.sid);
+  res.clearCookie(cookieName, { path: "/", httpOnly: true, sameSite: "strict", secure: secureCookie }).json({ ok: true });
 });
-app.post("/api/password", async (req, res) => {
-  const { body: b, headers } = req;
-  const u = get(req.user.id, "users");
-  check(
-    !headers.authorization &&
-      typeof b.password === "string" &&
-      b.password.length >= 10 &&
-      b.password.length <= 256,
-    "Пароль от 10 до 256 символов",
-  );
-  check(
-    (await hash(b.password, u.password!.split(".")[0])) !== u.password,
-    "Выберите другой пароль",
-  );
-  const updated = { ...u, password: await hash(b.password), mustChange: false };
-  check(data.get(u.id) === u);
-  record(req, "Смена пароля", [
-    updated,
-    ...all("keys")
-      .filter((k) => k.owner === u.id)
-      .map(remove),
-  ]);
-  revoke(u);
-  start(res, updated);
-});
+app.post(
+  "/api/password",
+  rateLimit({ windowMs: 60000, limit: 15 }),
+  async (req, res) => {
+    const { body: b, headers } = req;
+    const u = get(req.user.id, "users");
+    check(
+      !headers.authorization &&
+        typeof b.password === "string" &&
+        b.password.length >= 10 &&
+        b.password.length <= 256,
+      "Пароль от 10 до 256 символов",
+    );
+    check(
+      typeof b.current === "string" &&
+        b.current.length >= 1 &&
+        b.current.length <= 256 &&
+        !!u.password &&
+        timingSafeEqual(
+          Buffer.from(await hash(b.current, u.password.split(".")[0])),
+          Buffer.from(u.password),
+        ),
+      "Неверный текущий пароль",
+      401,
+    );
+    check(
+      !timingSafeEqual(
+        Buffer.from(await hash(b.password, u.password.split(".")[0])),
+        Buffer.from(u.password),
+      ),
+      "Выберите другой пароль",
+    );
+    const updated = { ...u, password: await hash(b.password), mustChange: false };
+    check(data.get(u.id) === u);
+    record(req, "Смена пароля", [
+      updated,
+      ...all("keys")
+        .filter((k) => k.owner === u.id)
+        .map(remove),
+    ]);
+    revoke(u);
+    start(res, updated);
+  },
+);
 const kinds = [
   "spaces",
   "columns",
@@ -229,17 +332,25 @@ const kinds = [
   "keys",
 ];
 function snapshot(u: User) {
-  const files = all("files").filter((f) => rights(data, u, f).role !== "none");
+  const byKind = new Map<string, Stored[]>();
+  for (const r of data.values()) {
+    if (!r.kind) continue;
+    let list = byKind.get(r.kind);
+    if (!list) byKind.set(r.kind, (list = []));
+    list.push(r);
+  }
+  const of = (k: string) => byKind.get(k) ?? [];
+  const files = of("files").filter((f) => rights(data, u, f).role !== "none");
   const fileIds = new Set(files.map((f) => f.id));
   const roots = new Set(files.map((f) => f.space));
-  const memberSpaces = all("spaces").filter(
+  const memberSpaces = of("spaces").filter(
     (s) => rights(data, u, s).role !== "none",
   );
   const spaces = new Set(memberSpaces.map((s) => s.id));
-  const tasks = all("tasks").filter((t) => fileIds.has(t.board!));
+  const tasks = of("tasks").filter((t) => fileIds.has(t.board!));
   const taskIds = new Set(tasks.map((t) => t.id));
   const tagIds = new Set(tasks.flatMap((t) => t.tags ?? []));
-  const users = all("users").flatMap((x) => {
+  const users = of("users").flatMap((x) => {
     const memberOf = memberSpaces
       .filter((s) => rights(data, x, s).role !== "none")
       .map((s) => s.id);
@@ -251,7 +362,7 @@ function snapshot(u: User) {
       : [];
   });
   return {
-    spaces: all("spaces")
+    spaces: of("spaces")
       .filter((s) => spaces.has(s.id) || roots.has(s.id))
       .map((s) => ({ ...pub(s), ...rights(data, u, s) })),
     files: files.map((f) => ({
@@ -260,12 +371,12 @@ function snapshot(u: User) {
       ...rights(data, u, f),
     })),
     tasks,
-    columns: all("columns").filter((c) => fileIds.has(c.board!)),
-    comments: all("comments").filter((c) => taskIds.has(c.task!)),
-    tags: all("tags").filter((t) => spaces.has(t.space!) || tagIds.has(t.id)),
+    columns: of("columns").filter((c) => fileIds.has(c.board!)),
+    comments: of("comments").filter((c) => taskIds.has(c.task!)),
+    tags: of("tags").filter((t) => spaces.has(t.space!) || tagIds.has(t.id)),
     users,
     keys: can(u, "keys")
-      ? all("keys")
+      ? of("keys")
           .filter((k) => k.owner === u.id)
           .map(pub)
       : [],
@@ -403,6 +514,10 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       );
     }
     r.login = str(b.login ?? r.login, 60);
+    check(
+      validLoginChars(r.login),
+      "Недопустимые символы в логине",
+    );
     check(
       !all(k).some(
         (x) => x.id !== id && x.login!.toLowerCase() === r.login!.toLowerCase(),

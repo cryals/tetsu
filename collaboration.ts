@@ -84,6 +84,11 @@ const docCommentRate = new Map<
   string,
   { times: number[]; lastText: string; lastAt: number }
 >();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of docCommentRate)
+    if (now - v.lastAt > 60_000) docCommentRate.delete(k);
+}, 60_000).unref();
 
 function checkDocCommentSpam(userId: string, docId: string, text: string) {
   const now = Date.now();

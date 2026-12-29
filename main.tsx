@@ -345,10 +345,21 @@ function App() {
         >
           {logo}
           <h2>{me ? "Смените временный пароль" : "Вход в аккаунт"}</h2>
-          {!me && (
+          {!me ? (
             <label>
               Логин
               <Input name="login" required autoFocus />
+            </label>
+          ) : (
+            <label>
+              Текущий пароль
+              <Input
+                name="current"
+                type="password"
+                required
+                autoFocus
+                maxLength={256}
+              />
             </label>
           )}
           <label>

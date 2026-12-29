@@ -95,8 +95,23 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
   assert.equal((await fetch(origin + "/docs/")).status, 404);
   await call("POST", "login", { login: "admin", password: "start-testing" });
   await call("GET", "board", undefined, 403);
-  await call("POST", "password", { password: "start-testing" }, 400);
-  await call("POST", "password", { password: "new-secret-123" });
+  await call("POST", "password", { password: "new-secret-123" }, 401);
+  await call(
+    "POST",
+    "password",
+    { current: "wrong-pass", password: "new-secret-123" },
+    401,
+  );
+  await call(
+    "POST",
+    "password",
+    { current: "start-testing", password: "start-testing" },
+    400,
+  );
+  await call("POST", "password", {
+    current: "start-testing",
+    password: "new-secret-123",
+  });
   const admin = cookie;
   const integration = await call("POST", "keys", { name: "skills" }, 201);
   async function skill(method, path, input) {
@@ -158,7 +173,10 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
   );
   await call("POST", "login", { login: "anna", password: temporary });
   await call("GET", "spaces", undefined, 403);
-  await call("POST", "password", { password: "permanent123" });
+  await call("POST", "password", {
+    current: temporary,
+    password: "permanent123",
+  });
   await call("POST", "users", { login: "bob" }, 403);
   token = (await call("POST", "keys", { name: "bot" }, 201)).token;
   const space = (await call("POST", "spaces", { name: "space" }, 201)).id;
@@ -229,7 +247,10 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
     201,
   );
   await call("POST", "login", { login: "limited", password: member.temporary });
-  await call("POST", "password", { password: "member-secret" });
+  await call("POST", "password", {
+    current: member.temporary,
+    password: "member-secret",
+  });
   const scopedKey = (await call("POST", "keys", { name: "limited" }, 201))
     .token;
   cookie = admin;
@@ -281,4 +302,84 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
   await call("PATCH", "users/" + member.id, { disabled: true });
   token = scopedKey;
   await call("GET", "board", undefined, 401);
+  // Security checks: headers, homograph login rejection, per-account login lockout
+  token = "";
+  cookie = admin;
+  await call("POST", "users", { login: "\u0430dmin" }, 400);
+  const home = await fetch(origin + "/");
+  assert.equal(home.headers.get("x-frame-options"), "DENY");
+  assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(home.headers.get("referrer-policy"), "no-referrer");
+  assert.ok(home.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"));
+  for (let i = 0; i < 10; i++) {
+    await call("POST", "login", { login: "lockme", password: "bad-password" }, 401);
+  }
+  await call("POST", "login", { login: "lockme", password: "bad-password" }, 429);
+  // Unauthenticated /api/documents rejects before parsing large JSON bodies
+  const unauthDoc = await fetch(origin + "/api/documents/missing", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Board": "1" },
+    body: JSON.stringify({ text: "a".repeat(200_000) }),
+  });
+  assert.equal(unauthDoc.status, 401);
+});
+
+test("noisy audit entries prune separately from core audit entries", async (t) => {
+  const prev = process.env.AUDIT_MAX_ENTRIES;
+  process.env.AUDIT_MAX_ENTRIES = "1000";
+  const path = mkdtempSync(join(tmpdir(), "tetsu-"));
+  const store = await openStore(path, null);
+  t.after(async () => {
+    await store.close();
+    rmSync(path, { recursive: true, force: true });
+    if (prev === undefined) delete process.env.AUDIT_MAX_ENTRIES;
+    else process.env.AUDIT_MAX_ENTRIES = prev;
+  });
+  store.commit({
+    id: "log:core-1",
+    at: "2026-01-01T00:00:00.000Z",
+    actor: "admin",
+    actorId: "u1",
+    source: "Сайт",
+    action: "Изменение",
+    category: "change",
+    context: "core",
+    changes: [],
+    reversible: false,
+    search: "core",
+  });
+  const batch = [];
+  for (let i = 0; i < 405; i++) {
+    batch.push({
+      id: "log:click-" + String(i).padStart(4, "0"),
+      at: new Date(Date.UTC(2026, 0, 2, 0, 0, i)).toISOString(),
+      actor: "u",
+      actorId: "u2",
+      source: "Сайт",
+      action: "Клик · x",
+      category: "click",
+      context: "",
+      changes: [],
+      reversible: false,
+      search: "click",
+    });
+  }
+  store.commit(...batch);
+  for (let i = 405; i < 605; i++) {
+    store.commit({
+      id: "log:click-" + String(i).padStart(4, "0"),
+      at: new Date(Date.UTC(2026, 0, 2, 0, 0, i)).toISOString(),
+      actor: "u",
+      actorId: "u2",
+      source: "Сайт",
+      action: "Клик · x",
+      category: "click",
+      context: "",
+      changes: [],
+      reversible: false,
+      search: "click",
+    });
+  }
+  assert.ok(store.history("log:core-1"));
+  assert.equal(store.history("log:click-0000"), null);
 });
