@@ -655,7 +655,7 @@ summary {
   padding: 4px;
   background: var(--swk-bg-elevated);
   border: 1px solid var(--swk-border-default);
-  border-radius: 8px;
+  border-radius: var(--swk-control-radius, 2px);
   box-shadow: 0 8px 24px var(--swk-backdrop);
   max-height: 240px;
   overflow: auto;
@@ -667,7 +667,7 @@ summary {
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--swk-control-radius, 2px);
   background: transparent;
   color: var(--swk-text-primary);
   font: inherit;

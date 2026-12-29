@@ -251,8 +251,8 @@
 .doc-thread {
   gap: var(--swk-space-3);
   flex: none;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: var(--swk-space-4) var(--swk-space-5);
+  border-radius: var(--swk-control-radius, 2px);
   background: var(--swk-bg-elevated);
   border: 1px solid var(--swk-border-subtle);
 }
@@ -263,7 +263,7 @@
 .doc-compose {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--swk-space-3);
 }
 .doc-compose-box {
   position: relative;
@@ -281,8 +281,9 @@
 .doc-compose-box .swk-btn {
   position: absolute;
   right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
 }
 .doc-thread-actions {
   justify-content: space-between;
@@ -293,11 +294,11 @@
   line-height: 1.4;
   text-align: left;
   color: var(--swk-text-primary);
-  padding: 5px 8px;
+  padding: var(--swk-space-3) var(--swk-space-4);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--swk-control-radius, 2px);
   background: var(--swk-primary-tint);
-  border-left: 3px solid var(--swk-primary-top);
+  border-left: 2px solid var(--swk-primary-top);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -363,7 +364,7 @@
   background: var(--swk-bg-elevated);
   color: var(--swk-text-primary);
   border: 1px solid var(--swk-border-default);
-  border-radius: 6px;
+  border-radius: var(--swk-control-radius, 2px);
 }
 .doc-input .cm-tooltip-autocomplete > ul {
   font-family: var(--swk-font-sans);

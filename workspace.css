@@ -305,8 +305,8 @@
   color: var(--swk-text-secondary);
   font: inherit;
   font-size: 12px;
-  padding: 3px 9px;
-  border-radius: 999px;
+  padding: var(--swk-space-2) var(--swk-space-5);
+  border-radius: var(--swk-control-radius, 2px);
   cursor: pointer;
 }
 .ws-notify-user.is-picked {
@@ -640,7 +640,7 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--swk-control-radius, 2px);
   background: transparent;
   color: var(--swk-text-secondary);
   cursor: pointer;
@@ -662,19 +662,18 @@
 }
 .ws-bubble {
   max-width: 100%;
-  padding: 5px 8px 4px;
-  border-radius: 10px;
+  padding: var(--swk-space-3) var(--swk-space-5);
+  border-radius: var(--swk-control-radius, 2px);
   background: var(--swk-bg-elevated);
   border: 1px solid var(--swk-border-subtle);
   overflow-wrap: anywhere;
 }
 .ws-msg-row.is-own .ws-bubble {
   background: var(--swk-primary-tint);
-  border-color: transparent;
-  border-bottom-right-radius: 3px;
+  border-color: var(--swk-primary-top);
 }
 .ws-msg-row.is-other .ws-bubble {
-  border-bottom-left-radius: 3px;
+  border-left: 2px solid var(--swk-border-default);
 }
 .ws-bubble-author {
   display: block;
@@ -709,13 +708,13 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: var(--swk-space-1) var(--swk-space-4);
   min-height: 24px;
-  border-radius: 999px;
+  border-radius: var(--swk-control-radius, 2px);
   border: 1px solid var(--swk-border-default);
   background: var(--swk-bg-surface);
   color: var(--swk-text-primary);
-  font-family: "Inter Variable", sans-serif;
+  font-family: var(--swk-font-sans);
   font-size: 12px;
   font-weight: 550;
   line-height: 1;
@@ -729,13 +728,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: "Fluent Emoji Color", sans-serif;
+  font-family: "Fluent Emoji Color", var(--swk-font-sans);
   font-size: 15px;
   line-height: 1;
 }
 .ws-react-count {
   color: var(--swk-text-primary);
-  font-family: "Inter Variable", sans-serif;
+  font-family: var(--swk-font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   line-height: 1;
@@ -745,12 +744,12 @@
   z-index: 120;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--swk-space-2);
   min-width: 210px;
-  padding: 6px;
+  padding: var(--swk-space-3);
   background: var(--swk-bg-elevated);
   border: 1px solid var(--swk-border-default);
-  border-radius: 10px;
+  border-radius: var(--swk-control-radius, 2px);
   box-shadow: var(--swk-shadow-md);
 }
 .ws-react-bar {
@@ -758,8 +757,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: 999px;
+  padding: 2px var(--swk-space-2);
+  border-radius: var(--swk-control-radius, 2px);
   background: var(--swk-bg-surface);
 }
 .ws-react-pick {
@@ -769,12 +768,12 @@
   font-family: "Fluent Emoji Color", var(--swk-font-sans);
   font-size: 19px;
   line-height: 1;
-  padding: 4px;
-  border-radius: 999px;
+  padding: var(--swk-space-2);
+  border-radius: var(--swk-control-radius, 2px);
   transition: transform 100ms ease, background-color 100ms ease;
 }
 .ws-react-pick:hover {
-  transform: scale(1.22);
+  transform: scale(1.18);
   background: var(--swk-ghost-hover);
 }
 .ws-chat-ctx-actions {
@@ -784,15 +783,15 @@
 .ws-chat-ctx-actions button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--swk-space-4);
   width: 100%;
   border: 0;
   background: transparent;
   color: var(--swk-text-primary);
   font: inherit;
   font-size: 12px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: var(--swk-space-3) var(--swk-space-4);
+  border-radius: var(--swk-control-radius, 2px);
   cursor: pointer;
   text-align: left;
 }
@@ -805,12 +804,13 @@
 .ws-messages .ws-date {
   align-self: center;
   text-align: center;
-  margin: 6px 0 4px;
-  padding: 1px 8px;
+  margin: var(--swk-space-3) 0 var(--swk-space-2);
+  padding: 1px var(--swk-space-4);
   font-size: 11px;
   color: var(--swk-text-secondary);
   background: var(--swk-bg-elevated);
-  border-radius: 999px;
+  border: 1px solid var(--swk-border-subtle);
+  border-radius: var(--swk-control-radius, 2px);
 }
 .ws-chat [role="alert"] {
   padding-inline: var(--swk-space-6);
@@ -835,9 +835,9 @@
 .ws-compose .swk-btn {
   position: absolute;
   right: 4px;
-  top: 50%;
-  bottom: auto;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
 }
 .ws-shell .ws-reopen,
 .ws-backdrop {
