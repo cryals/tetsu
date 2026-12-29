@@ -639,13 +639,22 @@ export function Chat({
 export function Notifications({
   api,
   visit,
+  me,
+  users,
 }: {
   api: Api;
   visit: (notice: Notice) => void;
+  me: User;
+  users: User[];
 }) {
   const [open, toggle] = useState(false);
   const [error, fail] = useState("");
+  const [sent, setSent] = useState("");
   const [items, set] = useState<Notice[]>([]);
+  const [body, setBody] = useState("");
+  const [allUsers, setAllUsers] = useState(true);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -669,7 +678,29 @@ export function Notifications({
       document.removeEventListener("visibilitychange", load);
     };
   }, [api, open]);
+  const activeUsers = users.filter((u) => !u.disabled);
   const count = items.filter((n) => !n.read).length;
+  async function sendNotice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!body.trim() || sending || (!allUsers && !selected.length)) return;
+    setSending(true);
+    fail("");
+    setSent("");
+    try {
+      const res: { count: number } = await api("notifications/send", {
+        text: body.trim(),
+        users: allUsers ? [] : selected,
+      });
+      setBody("");
+      setSent("Отправлено: " + res.count);
+      const list = await api("notifications");
+      set(list);
+    } catch (err) {
+      fail((err as Error).message);
+    } finally {
+      setSending(false);
+    }
+  }
   return (
     <>
       <span className="ws-bell">
@@ -683,6 +714,71 @@ export function Notifications({
       </span>
       <Modal open={open} onClose={() => toggle(false)} title="Уведомления">
         <div className="ws-access">
+          {me.admin && (
+            <form className="ws-notify-form" onSubmit={sendNotice}>
+              <strong className="ws-notify-title">Отправить уведомление</strong>
+              <Textarea
+                maxLength={500}
+                value={body}
+                placeholder="Текст объявления…"
+                rows={2}
+                onChange={setBody}
+              />
+              <div className="ws-line">
+                <Button
+                  size="small"
+                  variant={allUsers ? "primary" : "ghost"}
+                  onClick={() => setAllUsers(true)}
+                >
+                  Всем ({activeUsers.length})
+                </Button>
+                <Button
+                  size="small"
+                  variant={!allUsers ? "primary" : "ghost"}
+                  onClick={() => setAllUsers(false)}
+                >
+                  Выбранным ({selected.length})
+                </Button>
+                <Button
+                  size="small"
+                  variant="primary"
+                  type="submit"
+                  className="end"
+                  loading={sending}
+                  disabled={!body.trim() || (!allUsers && !selected.length)}
+                >
+                  Отправить
+                </Button>
+              </div>
+              {!allUsers && (
+                <div className="ws-notify-users">
+                  {activeUsers.map((u) => {
+                    const picked = selected.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        className={
+                          "ws-notify-user" + (picked ? " is-picked" : "")
+                        }
+                        aria-pressed={picked}
+                        onClick={() =>
+                          setSelected((cur) =>
+                            cur.includes(u.id)
+                              ? cur.filter((id) => id !== u.id)
+                              : [...cur, u.id],
+                          )
+                        }
+                      >
+                        {u.login}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {sent && <p role="status">{sent}</p>}
+            </form>
+          )}
           {count > 0 && (
             <Button
               variant="ghost"
@@ -705,6 +801,7 @@ export function Notifications({
             <button
               className="ws-member"
               key={n.id}
+              disabled={!n.file && !n.space}
               onClick={() => {
                 toggle(false);
                 visit(n);
@@ -717,7 +814,7 @@ export function Notifications({
                   {date(n.created)} · {time(n.created)}
                 </small>
               </span>
-              <Icon name="chevron_right" />
+              {(n.file || n.space) && <Icon name="chevron_right" />}
             </button>
           ))}
         </div>

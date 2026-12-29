@@ -1116,7 +1116,7 @@ export default function Workspace({
             </span>
             <span className="ws-label">{me.login}</span>
           </button>
-          <Notifications api={api} visit={visit} />
+          <Notifications api={api} visit={visit} me={me} users={data.users} />
           <Tool
             icon="settings"
             label="Настройки аккаунта"

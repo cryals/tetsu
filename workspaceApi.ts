@@ -488,12 +488,38 @@ export function workspace(
     return all("notices").filter(
       (n) =>
         n.owner === u.id &&
-        rights(data, u, data.get(n.file || n.space!)).role !== "none",
+        ((!n.file && !n.space) ||
+          rights(data, u, data.get(n.file || n.space!)).role !== "none"),
     );
   }
   app.get("/api/notifications", (req, res) =>
     res.json(notices(req.user).sort(byTime).reverse().slice(0, 100)),
   );
+  app.post("/api/notifications/send", (req, res) => {
+    check(
+      req.user.admin,
+      "Только администратор может отправлять уведомления",
+      403,
+    );
+    const text = str(req.body?.text, 500);
+    const targetIds: string[] = Array.isArray(req.body?.users)
+      ? req.body.users.filter((id: unknown) => typeof id === "string")
+      : [];
+    const recipients = all("users").filter(
+      (u) =>
+        !u.disabled &&
+        (!targetIds.length || targetIds.includes(u.id)),
+    );
+    check(recipients.length > 0, "Нет получателей");
+    const created = recipients.map((u) => notice(u.id, "", text, ""));
+    record(
+      req,
+      "Уведомление от администратора",
+      created,
+      targetIds.length ? `${recipients.length} польз.` : "всем",
+    );
+    res.status(201).json({ ok: true, count: created.length });
+  });
   app.post("/api/notifications/read", (req, res) => {
     const rows = notices(req.user)
       .filter((n) => !n.read)
