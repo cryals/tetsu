@@ -9,7 +9,7 @@ import type {
   User,
 } from "./models";
 import { Textarea, Search } from "./kit/components/forms";
-import { canAt } from "./permissions";
+import { can, canAt } from "./permissions";
 import { Badge } from "./kit/components/data-feedback";
 import { Button } from "./kit/components/button";
 import { Modal } from "./kit/components/overlays";
@@ -265,6 +265,7 @@ export function Chat({
   const [offline, setOffline] = useState("");
   const [ctx, setCtx] = useState<{
     id: string;
+    author: string;
     x: number;
     y: number;
     text: string;
@@ -427,6 +428,7 @@ export function Chat({
                         e.preventDefault();
                         setCtx({
                           id: m.id,
+                          author: m.author,
                           x: Math.max(8, Math.min(e.clientX, innerWidth - 230)),
                           y: Math.max(8, Math.min(e.clientY, innerHeight - 130)),
                           text: m.text,
@@ -511,7 +513,10 @@ export function Chat({
                   <Icon name="content_copy" size={14} />
                   <span>Копировать текст</span>
                 </button>
-                {me.admin && (
+                {(ctx.author === me.id ||
+                  me.admin ||
+                  space.role === "owner" ||
+                  can(me, "chatDelete")) && (
                   <button
                     type="button"
                     className="ws-danger"

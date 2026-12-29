@@ -413,14 +413,24 @@ export function workspace(
     res.status(201).json(message);
   });
   app.delete("/api/chat/:space/:id", (req, res) => {
-    check(req.user.admin, "Удалять сообщения может только администратор", 403);
     const r = target(req.params.space);
     check(r.kind === "spaces", "Пространство не найдено", 404);
+    const scope = rights(data, req.user, r);
     const message = data.get(req.params.id);
     check(
       message?.kind === "chat" && message.space === r.id,
       "Сообщение не найдено",
       404,
+    );
+    const isAuthor = message.author === req.user.id;
+    const canModerate =
+      req.user.admin ||
+      scope.role === "owner" ||
+      (scope.role !== "none" && can(req.user, "chatDelete"));
+    check(
+      isAuthor || canModerate,
+      "Нет прав на удаление этого сообщения",
+      403,
     );
     record(req, "Удаление сообщения в чате", [remove(message)]);
     res.json({ ok: true });

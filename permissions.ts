@@ -5,6 +5,7 @@ export const flags = {
   taskEdit: "Редактирование карточек",
   taskDelete: "Удаление карточек",
   comments: "Комментарии",
+  chatDelete: "Удаление чужих сообщений в чате",
   tagCreate: "Создание тегов",
   tagEdit: "Редактирование тегов",
   tagDelete: "Удаление тегов",
@@ -34,6 +35,7 @@ export function canAt(u: Access, flag: Flag, target?: Scope) {
   if (u.admin || target.role === "owner" || flag === "view") return true;
   if (target.legacy) return can(u, flag);
   if (flag === "spaceEdit" || flag === "spaceDelete") return false;
+  if (flag === "chatDelete") return can(u, "chatDelete");
   return (
     target.role === "edit" || (target.role === "comment" && flag === "comments")
   );
