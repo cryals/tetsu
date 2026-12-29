@@ -553,8 +553,43 @@
 .ws-msg-row.is-other {
   align-items: flex-start;
 }
+.ws-bubble-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 92%;
+}
+.ws-msg-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--swk-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.ws-msg-row:hover .ws-msg-del,
+.ws-msg-row:focus-within .ws-msg-del {
+  opacity: 1;
+}
+.ws-msg-del:hover {
+  color: var(--swk-danger-top);
+  background: var(--swk-ghost-hover);
+}
+@media (hover: none) {
+  .ws-msg-del {
+    opacity: 0.7;
+  }
+}
 .ws-bubble {
-  max-width: 86%;
+  max-width: 100%;
   padding: 5px 8px 4px;
   border-radius: 10px;
   background: var(--swk-bg-elevated);
@@ -589,6 +624,95 @@
   line-height: 1.2;
   color: var(--swk-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+.ws-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  clear: both;
+}
+.ws-react-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--swk-border-default);
+  background: var(--swk-bg-surface);
+  color: var(--swk-text-primary);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.ws-react-chip.is-mine {
+  background: var(--swk-primary-tint);
+  border-color: var(--swk-primary-top);
+}
+.ws-react-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+.ws-chat-ctx {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 210px;
+  padding: 6px;
+  background: var(--swk-bg-elevated);
+  border: 1px solid var(--swk-border-default);
+  border-radius: 10px;
+  box-shadow: var(--swk-shadow-md);
+}
+.ws-react-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: var(--swk-bg-surface);
+}
+.ws-react-pick {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px;
+  border-radius: 999px;
+  transition: transform 100ms ease, background-color 100ms ease;
+}
+.ws-react-pick:hover {
+  transform: scale(1.22);
+  background: var(--swk-ghost-hover);
+}
+.ws-chat-ctx-actions {
+  display: flex;
+  flex-direction: column;
+}
+.ws-chat-ctx-actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--swk-text-primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+.ws-chat-ctx-actions button:hover {
+  background: var(--swk-ghost-hover);
+}
+.ws-chat-ctx-actions button.ws-danger {
+  color: var(--swk-danger-top);
 }
 .ws-messages .ws-date {
   align-self: center;

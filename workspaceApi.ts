@@ -110,6 +110,39 @@ export function notice(user: string, space: string, text: string, file = "") {
     created: new Date().toISOString(),
   });
 }
+const REACTION_EMOJIS = new Set(["❤️", "👍", "🌚", "👌", "🤬", "😨"]);
+const chatRate = new Map<string, { times: number[]; lastText: string; lastAt: number }>();
+const reactRate = new Map<string, number[]>();
+
+function checkChatSpam(userId: string, spaceId: string, text: string) {
+  const now = Date.now();
+  const key = userId + ":" + spaceId;
+  const entry = chatRate.get(key) ?? { times: [], lastText: "", lastAt: 0 };
+  const recent = entry.times.filter((t) => now - t < 15_000);
+  if (entry.lastAt && now - entry.lastAt < 1500) {
+    throw Object.assign(Error("Слишком часто. Подождите пару секунд."), { status: 429 });
+  }
+  if (recent.length >= 8) {
+    throw Object.assign(Error("Слишком много сообщений. Подождите немного."), { status: 429 });
+  }
+  const normalized = text.trim().toLocaleLowerCase();
+  if (entry.lastText && entry.lastText === normalized && now - entry.lastAt < 10_000) {
+    throw Object.assign(Error("Не повторяйте одно и то же сообщение."), { status: 429 });
+  }
+  recent.push(now);
+  chatRate.set(key, { times: recent, lastText: normalized, lastAt: now });
+}
+
+function checkReactSpam(userId: string) {
+  const now = Date.now();
+  const recent = (reactRate.get(userId) ?? []).filter((t) => now - t < 5_000);
+  if (recent.length >= 10) {
+    throw Object.assign(Error("Слишком много реакций подряд. Подождите."), { status: 429 });
+  }
+  recent.push(now);
+  reactRate.set(userId, recent);
+}
+
 export function workspace(
   app: Express,
   store: Store,
@@ -355,6 +388,7 @@ export function workspace(
       403,
     );
     const text = str(req.body.text, 4000);
+    if (!req.user.admin) checkChatSpam(req.user.id, r.id, text);
     const message = make("chat", {
       author: req.user.id,
       space: r.id,
@@ -377,6 +411,48 @@ export function workspace(
       );
     record(req, "Сообщение в чате", [message, ...mentions]);
     res.status(201).json(message);
+  });
+  app.delete("/api/chat/:space/:id", (req, res) => {
+    check(req.user.admin, "Удалять сообщения может только администратор", 403);
+    const r = target(req.params.space);
+    check(r.kind === "spaces", "Пространство не найдено", 404);
+    const message = data.get(req.params.id);
+    check(
+      message?.kind === "chat" && message.space === r.id,
+      "Сообщение не найдено",
+      404,
+    );
+    record(req, "Удаление сообщения в чате", [remove(message)]);
+    res.json({ ok: true });
+  });
+  app.post("/api/chat/:space/:id/react", (req, res) => {
+    const r = target(req.params.space);
+    check(
+      r.kind === "spaces" && rights(data, req.user, r).role !== "none",
+      "Нет доступа к чату",
+      403,
+    );
+    const message = data.get(req.params.id);
+    check(
+      message?.kind === "chat" && message.space === r.id,
+      "Сообщение не найдено",
+      404,
+    );
+    const emoji = req.body?.emoji;
+    check(
+      typeof emoji === "string" && REACTION_EMOJIS.has(emoji),
+      "Неизвестная реакция",
+    );
+    checkReactSpam(req.user.id);
+    const current = { ...(message.reactions ?? {}) };
+    const list = new Set(current[emoji] ?? []);
+    if (list.has(req.user.id)) list.delete(req.user.id);
+    else list.add(req.user.id);
+    if (list.size) current[emoji] = [...list];
+    else delete current[emoji];
+    const next = { ...message, reactions: current };
+    commit(next);
+    res.json(next);
   });
   function byTime(a: Stored, b: Stored) {
     return a.created!.localeCompare(b.created!);

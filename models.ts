@@ -22,6 +22,7 @@ export type ChatMessage = {
   created: string;
   text: string;
   space: string;
+  reactions?: Record<string, string[]>;
 };
 export type Notice = {
   id: string;
@@ -94,6 +95,7 @@ export type Board = {
 export type Draft = Partial<Entity> & { temporary?: string; token?: string };
 export type Stored = Partial<Entity> & {
   grants?: Record<string, Role>;
+  reactions?: Record<string, string[]>;
   id: string;
   password?: string;
   secret?: string;

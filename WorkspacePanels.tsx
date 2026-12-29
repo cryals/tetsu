@@ -243,6 +243,8 @@ export function AccessPanel({
   );
 }
 
+const REACTIONS = ["❤️", "👍", "🌚", "👌", "🤬", "😨"] as const;
+
 export function Chat({
   space,
   users,
@@ -258,12 +260,38 @@ export function Chat({
   const [text, change] = useState("");
   const [expanded, toggle] = useState(localStorage.chatHidden !== "1");
   const [busy, working] = useState(false);
+  const [cooldown, setCooldown] = useState(false);
   const [error, fail] = useState("");
   const [offline, setOffline] = useState("");
+  const [ctx, setCtx] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    text: string;
+  }>();
   const scroller = useRef<HTMLDivElement>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const path = "chat/" + space.id;
   const sequence = useRef(0);
+  useEffect(() => {
+    if (!ctx) return;
+    const close = () => setCtx(undefined);
+    const onDown = (e: Event) => {
+      if (!ctxRef.current?.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", close);
+    };
+  }, [ctx]);
   useEffect(() => {
     if (!expanded) return;
     follow.current = true;
@@ -295,12 +323,14 @@ export function Chat({
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [messages, expanded]);
   async function send() {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || cooldown) return;
     working(true);
     fail("");
     try {
       await api(path, { text: text.trim() });
       change((current) => (current === text ? "" : current));
+      setCooldown(true);
+      setTimeout(() => setCooldown(false), 1200);
       follow.current = true;
       const ticket = ++sequence.current;
       const next = await api(path);
@@ -309,6 +339,30 @@ export function Chat({
       fail((e as Error).message);
     } finally {
       working(false);
+    }
+  }
+  async function toggleReaction(id: string, emoji: string) {
+    setCtx(undefined);
+    fail("");
+    try {
+      const updated: ChatMessage = await api(path + "/" + id + "/react", {
+        emoji,
+      });
+      display((current) =>
+        current?.map((m) => (m.id === id ? updated : m)),
+      );
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+  async function removeMessage(id: string) {
+    if (busy) return;
+    fail("");
+    try {
+      await api(path + "/" + id, undefined, "DELETE");
+      display((current) => current?.filter((m) => m.id !== id));
+    } catch (e) {
+      fail((e as Error).message);
     }
   }
   return (
@@ -366,24 +420,114 @@ export function Chat({
                     date(m.created) !== date(new Date().toISOString()) && (
                       <div className="ws-date">{date(m.created)}</div>
                     )}
-                  <div className="ws-bubble">
-                    {!own && !grouped && (
-                      <strong className="ws-bubble-author">{name}</strong>
-                    )}
-                    <p>
-                      {m.text}
-                      <time
-                        className="ws-bubble-time"
-                        title={new Date(m.created).toLocaleString("ru")}
-                      >
-                        {time(m.created)}
-                      </time>
-                    </p>
+                  <div className="ws-bubble-wrap">
+                    <div
+                      className="ws-bubble"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setCtx({
+                          id: m.id,
+                          x: Math.max(8, Math.min(e.clientX, innerWidth - 230)),
+                          y: Math.max(8, Math.min(e.clientY, innerHeight - 130)),
+                          text: m.text,
+                        });
+                      }}
+                    >
+                      {!own && !grouped && (
+                        <strong className="ws-bubble-author">{name}</strong>
+                      )}
+                      <p>
+                        {m.text}
+                        <time
+                          className="ws-bubble-time"
+                          title={new Date(m.created).toLocaleString("ru")}
+                        >
+                          {time(m.created)}
+                        </time>
+                      </p>
+                      {m.reactions && Object.keys(m.reactions).length > 0 && (
+                        <div className="ws-reactions">
+                          {Object.entries(m.reactions).map(([emoji, list]) => {
+                            const mineReact = list.includes(me.id);
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                className={
+                                  "ws-react-chip" +
+                                  (mineReact ? " is-mine" : "")
+                                }
+                                onClick={() => toggleReaction(m.id, emoji)}
+                                title={list
+                                  .map(
+                                    (uid) =>
+                                      users.find((u) => u.id === uid)?.login ||
+                                      "Пользователь",
+                                  )
+                                  .join(", ")}
+                              >
+                                <span>{emoji}</span>
+                                <span className="ws-react-count">
+                                  {list.length}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
             })}
           </div>
+          {ctx && (
+            <div
+              className="ws-chat-ctx"
+              ref={ctxRef}
+              style={{ left: ctx.x, top: ctx.y }}
+            >
+              <div className="ws-react-bar">
+                {REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="ws-react-pick"
+                    aria-label={"Реакция " + emoji}
+                    onClick={() => toggleReaction(ctx.id, emoji)}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+              <div className="ws-chat-ctx-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(ctx.text).catch(() => {});
+                    setCtx(undefined);
+                  }}
+                >
+                  <Icon name="content_copy" size={14} />
+                  <span>Копировать текст</span>
+                </button>
+                {me.admin && (
+                  <button
+                    type="button"
+                    className="ws-danger"
+                    onClick={() => {
+                      const id = ctx.id;
+                      setCtx(undefined);
+                      removeMessage(id);
+                    }}
+                  >
+                    <Icon name="delete" size={14} />
+                    <span>Удалить сообщение</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {(offline || error) && <p role="alert">{error || offline}</p>}
           {canAt(me, "comments", space) && (
             <form
@@ -415,7 +559,7 @@ export function Chat({
                 type="submit"
                 variant="ghost"
                 icon="send"
-                disabled={busy || !text.trim()}
+                disabled={busy || cooldown || !text.trim()}
                 ariaLabel="Отправить сообщение"
               />
             </form>
