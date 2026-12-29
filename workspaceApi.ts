@@ -110,7 +110,7 @@ export function notice(user: string, space: string, text: string, file = "") {
     created: new Date().toISOString(),
   });
 }
-const REACTION_EMOJIS = new Set(["❤️", "👍", "🌚", "👌", "🤬", "😨"]);
+const REACTION_EMOJIS = new Set(["❤️", "👍", "👎", "🖕", "🦄"]);
 const chatRate = new Map<string, { times: number[]; lastText: string; lastAt: number }>();
 const reactRate = new Map<string, number[]>();
 

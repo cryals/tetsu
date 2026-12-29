@@ -243,7 +243,7 @@ export function AccessPanel({
   );
 }
 
-const REACTIONS = ["❤️", "👍", "🌚", "👌", "🤬", "😨"] as const;
+const REACTIONS = ["❤️", "👍", "👎", "🖕", "🦄"] as const;
 
 export function Chat({
   space,

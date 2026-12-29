@@ -35,6 +35,7 @@ import {
 } from "./kit/components/data-feedback";
 import "material-symbols/sharp.css";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource/noto-color-emoji";
 import "./kit/components/actions/actions.scss";
 import "./kit/components/overlays/overlays.scss";
 import "./kit/components/navigation/navigation.scss";

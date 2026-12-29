@@ -641,6 +641,7 @@
   border: 1px solid var(--swk-border-default);
   background: var(--swk-bg-surface);
   color: var(--swk-text-primary);
+  font-family: "Noto Color Emoji", var(--swk-font-sans);
   font-size: 11px;
   line-height: 1.3;
   cursor: pointer;
@@ -679,6 +680,7 @@
   border: 0;
   background: transparent;
   cursor: pointer;
+  font-family: "Noto Color Emoji", var(--swk-font-sans);
   font-size: 18px;
   line-height: 1;
   padding: 4px;
