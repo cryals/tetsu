@@ -80,6 +80,67 @@ export function newDocument(file: Stored, text = ""): DocumentRow {
   };
 }
 
+const docCommentRate = new Map<
+  string,
+  { times: number[]; lastText: string; lastAt: number }
+>();
+
+function checkDocCommentSpam(userId: string, docId: string, text: string) {
+  const now = Date.now();
+  const key = userId + ":" + docId;
+  const entry = docCommentRate.get(key) ?? {
+    times: [],
+    lastText: "",
+    lastAt: 0,
+  };
+  const recent = entry.times.filter((t) => now - t < 15_000);
+  if (entry.lastAt && now - entry.lastAt < 1500) {
+    throw Object.assign(Error("Слишком часто. Подождите пару секунд."), {
+      status: 429,
+    });
+  }
+  if (recent.length >= 8) {
+    throw Object.assign(
+      Error("Слишком много комментариев. Подождите немного."),
+      { status: 429 },
+    );
+  }
+  const normalized = text.trim().toLocaleLowerCase();
+  if (
+    entry.lastText &&
+    entry.lastText === normalized &&
+    now - entry.lastAt < 10_000
+  ) {
+    throw Object.assign(Error("Не повторяйте один и тот же комментарий."), {
+      status: 429,
+    });
+  }
+  const emojiCount = (text.match(/\p{Extended_Pictographic}/gu) ?? []).length;
+  if (emojiCount > 15) {
+    throw Object.assign(Error("Слишком много эмодзи в одном комментарии."), {
+      status: 400,
+    });
+  }
+  let run = 1;
+  let prev = "";
+  for (const ch of text) {
+    if (ch.trim() && ch === prev) {
+      run++;
+      if (run >= 12) {
+        throw Object.assign(
+          Error("Слишком много повторяющихся символов подряд."),
+          { status: 400 },
+        );
+      }
+    } else {
+      prev = ch;
+      run = 1;
+    }
+  }
+  recent.push(now);
+  docCommentRate.set(key, { times: recent, lastText: normalized, lastAt: now });
+}
+
 export function collaboration(
   app: Express,
   store: Awaited<ReturnType<typeof openStore>>,
@@ -251,6 +312,7 @@ export function collaboration(
       target.resolved = resolved;
     } else {
       check(typeof text === "string" && text.trim() && text.length <= 4000);
+      if (!req.user.admin) checkDocCommentSpam(req.user.id, doc.id, text);
       target.replies = [
         ...target.replies,
         {

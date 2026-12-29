@@ -251,23 +251,53 @@
 .doc-thread {
   gap: var(--swk-space-3);
   flex: none;
-  padding-bottom: var(--swk-space-6);
-  border-bottom: var(--line);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--swk-bg-elevated);
+  border: 1px solid var(--swk-border-subtle);
 }
 .doc-thread .swk-comment__body {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.doc-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.doc-compose-box {
+  position: relative;
+}
+.doc-compose-box .swk-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  line-height: 1.45;
+  font: inherit;
+  min-height: 36px;
+  padding: var(--swk-space-4) 38px var(--swk-space-4) var(--swk-space-5);
+}
+.doc-compose-box .swk-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .doc-thread-actions {
   justify-content: space-between;
 }
 .doc-notes .doc-quote {
   font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
   text-align: left;
-  color: var(--swk-text-secondary);
-  padding: var(--swk-space-4);
+  color: var(--swk-text-primary);
+  padding: 5px 8px;
   border: 0;
-  background: var(--swk-bg-inset);
-  border-left: 2px solid var(--swk-warning-border);
+  border-radius: 6px;
+  background: var(--swk-primary-tint);
+  border-left: 3px solid var(--swk-primary-top);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

@@ -135,6 +135,7 @@ test("simultaneous edits converge, selected comments follow changes, grants are 
     { version: 2, text: "bad", from: 0, to: 0 },
     403,
   );
+  await new Promise((resolve) => setTimeout(resolve, 1550));
   await send("c", "POST", "/comments", {
     version: 2,
     thread: thread.id,

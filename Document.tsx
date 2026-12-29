@@ -654,9 +654,21 @@ export default function Document({ file, me, users, api }: Props) {
             </div>
             {commentable && (
               <form
+                className="doc-compose"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void post();
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.target instanceof HTMLTextAreaElement
+                  ) {
+                    e.preventDefault();
+                    void post();
+                  }
                 }}
               >
                 {current ? (
@@ -667,21 +679,22 @@ export default function Document({ file, me, users, api }: Props) {
                 ) : (
                   selection && <div className="doc-quote">{selection}</div>
                 )}
-                <Textarea
-                  rows={3}
-                  value={message}
-                  maxLength={4000}
-                  onChange={setMessage}
-                  placeholder={current ? "Ответить…" : "Комментарий…"}
-                />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  icon="send"
-                  disabled={saving || !message.trim() || status !== "Сохранено"}
-                >
-                  Отправить
-                </Button>
+                <div className="doc-compose-box">
+                  <Textarea
+                    rows={Math.min(4, Math.max(1, message.split("\n").length))}
+                    value={message}
+                    maxLength={4000}
+                    onChange={setMessage}
+                    placeholder={current ? "Ответить…" : "Комментарий…"}
+                  />
+                  <Button
+                    type="submit"
+                    variant="ghost"
+                    icon="send"
+                    ariaLabel="Отправить комментарий"
+                    disabled={saving || !message.trim() || status !== "Сохранено"}
+                  />
+                </div>
               </form>
             )}
           </aside>
