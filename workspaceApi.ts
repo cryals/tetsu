@@ -129,6 +129,23 @@ function checkChatSpam(userId: string, spaceId: string, text: string) {
   if (entry.lastText && entry.lastText === normalized && now - entry.lastAt < 10_000) {
     throw Object.assign(Error("Не повторяйте одно и то же сообщение."), { status: 429 });
   }
+  const emojiCount = (text.match(/\p{Extended_Pictographic}/gu) ?? []).length;
+  if (emojiCount > 15) {
+    throw Object.assign(Error("Слишком много эмодзи в одном сообщении."), { status: 400 });
+  }
+  let run = 1;
+  let prev = "";
+  for (const ch of text) {
+    if (ch.trim() && ch === prev) {
+      run++;
+      if (run >= 12) {
+        throw Object.assign(Error("Слишком много повторяющихся символов подряд."), { status: 400 });
+      }
+    } else {
+      prev = ch;
+      run = 1;
+    }
+  }
   recent.push(now);
   chatRate.set(key, { times: recent, lastText: normalized, lastAt: now });
 }

@@ -468,7 +468,7 @@ export function Chat({
                                   )
                                   .join(", ")}
                               >
-                                <span>{emoji}</span>
+                                <span className="ws-react-emoji">{emoji}</span>
                                 <span className="ws-react-count">
                                   {list.length}
                                 </span>

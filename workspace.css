@@ -648,24 +648,38 @@
 .ws-react-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 8px;
+  min-height: 24px;
   border-radius: 999px;
   border: 1px solid var(--swk-border-default);
   background: var(--swk-bg-surface);
   color: var(--swk-text-primary);
-  font-family: "Noto Color Emoji", var(--swk-font-sans);
-  font-size: 11px;
-  line-height: 1.3;
+  font-family: "Inter Variable", sans-serif;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1;
   cursor: pointer;
 }
 .ws-react-chip.is-mine {
   background: var(--swk-primary-tint);
   border-color: var(--swk-primary-top);
 }
+.ws-react-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Noto Color Emoji", sans-serif;
+  font-size: 14px;
+  line-height: 1;
+}
 .ws-react-count {
+  color: var(--swk-text-primary);
+  font-family: "Inter Variable", sans-serif;
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1;
 }
 .ws-chat-ctx {
   position: fixed;
