@@ -24,10 +24,10 @@ body {
   display: flex;
   flex-direction: column;
 }
-.shell main,
+.shell .boardMain,
 .dialogBody,
-form:not(.swk-search),
-label:not(.swk-check, .swk-radio),
+:is(.dialogBody, .login) form:not(.swk-search),
+:is(.dialogBody, .login) label:not(.swk-check, .swk-radio),
 .journal,
 .column {
   display: flex;
@@ -47,11 +47,11 @@ a {
   color: var(--swk-highlight-border);
 }
 
-.shell main {
+.shell .boardMain {
   flex: 1;
   min-height: 0;
   gap: var(--swk-space-8);
-  padding: var(--swk-space-10) var(--swk-space-12) 0;
+  padding: var(--swk-space-6) var(--swk-space-10) 0;
 }
 
 h1,
@@ -134,7 +134,7 @@ h1 {
 [role="alert"] {
   color: var(--swk-danger-top);
 }
-label:not(.swk-check, .swk-radio) {
+:is(.dialogBody, .login) label:not(.swk-check, .swk-radio) {
   gap: var(--swk-space-2);
 }
 .pair > *,
@@ -199,43 +199,45 @@ summary {
   display: none;
 }
 
-.shell > .swk-navbar {
-  padding: var(--swk-space-3) var(--swk-space-12);
-  min-height: 56px;
-  border-width: 0 0 1px;
+.boardMain .tools {
+  flex-wrap: wrap;
+  gap: var(--swk-space-4);
+  align-items: center;
 }
-.shell .swk-navbar__brand {
-  font-size: 17px;
-  letter-spacing: 1px;
-}
-.shell .mobileMenu {
-  display: none;
-}
-.workspace {
+.boardTitle,
+.personalTasks {
   margin-right: auto;
   min-width: 0;
 }
-.workspace > .swk-btn:first-child {
-  font-size: 21px;
-  letter-spacing: -0.4px;
-  --_btn-px: var(--swk-space-6);
-  min-width: 0;
+.boardTitle {
+  flex: 1 1 160px;
+  max-width: 100%;
+  line-height: 1.55;
 }
-.workspace .swk-btn__label,
-.personal .swk-btn__label {
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-  display: block;
+.accessGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--swk-space-6);
+  padding-block: var(--swk-space-7);
+  border-top: 1px solid var(--swk-border-default);
 }
-.personal .swk-btn:last-child {
-  max-width: 180px;
+.accessGroup details > * + * {
+  margin-top: var(--swk-space-5);
+}
+.accessNote {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--swk-text-secondary);
+}
+.docLoading {
+  padding: var(--swk-space-12);
+  color: var(--swk-text-secondary);
 }
 .board {
   gap: var(--swk-space-8);
 }
 .column {
-  width: max(265px, calc((100% - 3 * var(--swk-space-8)) / 4));
+  width: max(248px, calc((100% - 3 * var(--swk-space-8)) / 4));
   flex: none;
   gap: var(--swk-space-5);
   min-height: 85%;
@@ -287,29 +289,16 @@ summary {
   gap: var(--swk-space-6);
 }
 @media (max-width: 1020px) {
-  .shell .mobileMenu {
-    display: flex;
-  }
-  .shell .swk-navbar__nav,
-  .shell .personal {
-    display: none;
-  }
-  .shell main {
+  .shell .boardMain {
     padding: var(--swk-space-6) var(--swk-space-6) 0;
   }
-  .tools {
-    flex-wrap: wrap;
-  }
-  .workspace {
-    width: 100%;
+  .boardTitle,
+  .personalTasks {
+    flex-basis: 100%;
   }
 }
 @media (max-width: 720px) {
-  .shell > .swk-navbar {
-    padding-inline: var(--swk-space-6);
-    min-height: 46px;
-  }
-  .shell main {
+  .shell .boardMain {
     gap: var(--swk-space-5);
   }
   .tools .swk-search {
@@ -346,12 +335,6 @@ summary {
   }
 }
 
-.tools {
-  gap: var(--swk-space-5);
-}
-.tools .workspace > .swk-btn {
-  --_btn-px: var(--swk-space-6);
-}
 .swk-modal.taskModal {
   width: min(1040px, 100%);
 }
@@ -483,7 +466,7 @@ summary {
     flex: 1;
     min-width: 240px;
   }
-  .tools .workspace {
+  .tools .personalTasks {
     width: 100%;
   }
 }
@@ -579,7 +562,7 @@ summary {
     width: auto;
     flex: 1;
   }
-  .tools {
+  .boardMain .tools {
     gap: var(--swk-space-2);
   }
   .tools .swk-btn {

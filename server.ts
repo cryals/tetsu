@@ -1,16 +1,21 @@
 import { legalPage } from "./legal.ts";
 
-import {
-  can,
-  allowed,
-  defaults,
-  flags,
-  flagFor,
-  type Flag,
-} from "./permissions.ts";
+import { can, canAt, defaults, flags, type Flag } from "./permissions.ts";
 import type { Stored, User } from "./models.ts";
 import type { Request, Response, NextFunction } from "express";
 import { audit } from "./audit.ts";
+import { collaboration } from "./collaboration.ts";
+import {
+  migrate,
+  check,
+  str,
+  rights,
+  canChange,
+  pub,
+  remove,
+  workspace,
+  notice,
+} from "./workspaceApi.ts";
 declare global {
   namespace Express {
     interface Request {
@@ -30,7 +35,7 @@ const env = process.env,
   demo = process.argv.includes("--demo"),
   app = express();
 const store = await openStore(
-  demo ? "demo-data" : env.DATA_DIR || "data",
+  demo ? env.DEMO_DATA_DIR || "demo-data" : env.DATA_DIR || "data",
   !demo && env.MYSQL_HOST
     ? {
         host: env.MYSQL_HOST,
@@ -42,7 +47,8 @@ const store = await openStore(
     : null,
 );
 const { data, commit, close } = store;
-const { record, change, routes } = audit(store);
+const events = audit(store);
+const { record, change, routes } = events;
 const all = (k: string) => [...data.values()].filter((r) => r.kind === k);
 const random = () => randomBytes(32).toString("base64url");
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -50,8 +56,6 @@ const hash = async (p: string, salt = random()) =>
   salt +
   "." +
   ((await promisify(scrypt)(p, salt, 64)) as Buffer).toString("hex");
-const pub = ({ password, secret, ...r }: Stored) => r;
-const remove = (r: Stored) => ({ id: r.id, deleted: true });
 if (!data.size) {
   if (
     !demo &&
@@ -69,23 +73,13 @@ if (!data.size) {
     mustChange: !demo,
     password: await hash(demo ? random() : env.ADMIN_PASSWORD!),
   });
-  commit(...(demo ? sample(admin) : [admin, ...space("Основное")]));
+  commit(...(demo ? sample(admin) : [admin, ...space("Основное", admin.id)]));
 }
+migrate(store);
 const sessions = new Map();
 setInterval(() => {
   for (const [id, s] of sessions) if (s.until < Date.now()) sessions.delete(id);
 }, 600000).unref();
-function check(
-  ok: unknown,
-  msg = "Проверьте данные",
-  status = 400,
-): asserts ok {
-  if (!ok) throw Object.assign(Error(msg), { status });
-}
-function str(v: unknown, max = 100, min = 1) {
-  check(typeof v === "string" && v.trim().length >= min && v.length <= max);
-  return v.trim();
-}
 function get(id: string, k: string) {
   const r = data.get(id);
   check(r?.kind === k, "Объект не найден", 404);
@@ -107,6 +101,7 @@ function start(res: Response, u: Stored) {
 }
 if (env.TRUST_PROXY === "1" && !demo) app.set("trust proxy", 1);
 app.disable("x-powered-by");
+app.use("/api/documents", express.json({ limit: "2mb" }));
 app.use("/api", express.json({ limit: "128kb" }), (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (req.method !== "GET")
@@ -186,6 +181,13 @@ app.use("/api", (req, res, next) => {
   next();
 });
 routes(app);
+workspace(app, store, events);
+collaboration(app, store, record, (u, id) => {
+  const doc = data.get(id);
+  return doc?.kind === "files" && doc.type === "doc"
+    ? rights(data, u, doc).role
+    : "none";
+});
 app.get("/api/me", (req, res) => res.json({ ...pub(req.user), demo }));
 app.post("/api/logout", (req, res) => {
   record(req, "Выход");
@@ -226,44 +228,57 @@ const kinds = [
   "users",
   "keys",
 ];
-function scope(r: Stored) {
-  return r.kind === "spaces"
-    ? r.id
-    : r.kind === "comments"
-      ? data.get(r.task!)?.space
-      : r.space;
-}
-function list(k: string, u: User) {
-  check(kinds.includes(k), "Нет ресурса", 404);
-  if (k === "keys")
-    return can(u, "keys")
-      ? all(k)
-          .filter((r) => r.owner === u.id)
-          .map(pub)
+function snapshot(u: User) {
+  const files = all("files").filter((f) => rights(data, u, f).role !== "none");
+  const fileIds = new Set(files.map((f) => f.id));
+  const roots = new Set(files.map((f) => f.space));
+  const memberSpaces = all("spaces").filter(
+    (s) => rights(data, u, s).role !== "none",
+  );
+  const spaces = new Set(memberSpaces.map((s) => s.id));
+  const tasks = all("tasks").filter((t) => fileIds.has(t.board!));
+  const taskIds = new Set(tasks.map((t) => t.id));
+  const tagIds = new Set(tasks.flatMap((t) => t.tags ?? []));
+  const users = all("users").flatMap((x) => {
+    const memberOf = memberSpaces
+      .filter((s) => rights(data, x, s).role !== "none")
+      .map((s) => s.id);
+    const shared = files.filter((f) => rights(data, x, f).role !== "none");
+    const boardIds = shared.filter((f) => f.type === "board").map((f) => f.id);
+    if (u.admin || x.id === u.id) return [{ ...pub(x), memberOf, boardIds }];
+    return memberOf.length || shared.length
+      ? [{ id: x.id, login: x.login, disabled: x.disabled, memberOf, boardIds }]
       : [];
-  if (k === "users") {
-    const visible = all("spaces").filter((s) => allowed(u, s.id));
-    return all(k)
-      .map((x) => {
-        const memberOf = visible
-          .filter((s) => allowed(x, s.id))
-          .map((s) => s.id);
-        if (u.admin || x.id === u.id) return { ...pub(x), memberOf };
-        return { id: x.id, login: x.login, disabled: x.disabled, memberOf };
-      })
-      .filter((x) => u.admin || x.id === u.id || x.memberOf.length);
-  }
-  return all(k)
-    .filter((r) => allowed(u, scope(r)))
-    .map(pub);
+  });
+  return {
+    spaces: all("spaces")
+      .filter((s) => spaces.has(s.id) || roots.has(s.id))
+      .map((s) => ({ ...pub(s), ...rights(data, u, s) })),
+    files: files.map((f) => ({
+      ...pub(f),
+      parent: fileIds.has(f.parent!) ? f.parent : "",
+      ...rights(data, u, f),
+    })),
+    tasks,
+    columns: all("columns").filter((c) => fileIds.has(c.board!)),
+    comments: all("comments").filter((c) => taskIds.has(c.task!)),
+    tags: all("tags").filter((t) => spaces.has(t.space!) || tagIds.has(t.id)),
+    users,
+    keys: can(u, "keys")
+      ? all("keys")
+          .filter((k) => k.owner === u.id)
+          .map(pub)
+      : [],
+  };
 }
-app.get("/api/board", (req, res) =>
-  res.json(Object.fromEntries(kinds.map((k) => [k, list(k, req.user)]))),
-);
+app.get("/api/board", (req, res) => res.json(snapshot(req.user)));
 app.get("/api/:kind{/:id}", ({ params: { kind, id }, user, query }, res) => {
-  const rows = list(kind, user).filter(
+  check(kinds.includes(kind) || kind === "files", "Нет ресурса", 404);
+  const items: Record<string, Stored[]> = snapshot(user);
+  const rows = items[kind].filter(
     (r) =>
       (!query.space || r.space === query.space) &&
+      (!query.board || r.board === query.board) &&
       (!query.task || r.task === query.task),
   );
   if (!id) return res.json(rows);
@@ -289,45 +304,62 @@ app.all("/api/:kind{/:id}", async (req, res) => {
   const r = prev ? { ...prev } : make(k, {});
   const name = () => str(b.name ?? r.name, 80);
 
-  check(can(u, flagFor(k, method)), "Нет права на это действие", 403);
   if (k === "users") {
     check(
-      u.admin || (!prev && b.admin !== true),
+      u.admin || (!prev && !b.admin),
       "Только администратор может менять права",
       403,
     );
-  } else if (k !== "keys") {
-    const board = prev
-      ? scope(prev)
-      : k === "comments"
-        ? data.get(b.task)?.space
-        : b.space;
+  }
+  if (!prev) {
+    if (k === "comments") r.task = b.task;
+    if (k === "tags" || k === "columns" || k === "tasks") r.space = b.space;
+    if (k === "tasks") r.board = get(b.column, "columns").board;
+    if (k === "columns")
+      r.board =
+        b.board ??
+        all("files").find(
+          (f) =>
+            f.type === "board" &&
+            f.space === b.space &&
+            rights(data, u, f).role !== "none",
+        )?.id;
+  }
+  if (k === "columns" || k === "tasks") {
+    const board = data.get(r.board!);
     check(
-      k === "spaces" && !prev ? can(u, "view") : allowed(u, board),
-      "Нет доступа к пространству",
-      403,
+      board?.kind === "files" &&
+        board.type === "board" &&
+        board.space === r.space &&
+        (b.board === undefined || b.board === board.id),
+      "Другая доска",
     );
   }
-
+  check(canChange(data, u, r, method), "Нет права на это действие", 403);
   if (k === "keys")
     check(
       !req.headers.authorization && (!prev || r.owner === u.id),
       "Нужна личная сессия",
       403,
     );
-  if (k === "comments" && prev)
-    check(u.admin || r.author === u.id, "Нет доступа", 403);
   if (method === "DELETE") {
     check(k !== "users", "Отключите аккаунт через PATCH");
     if (k === "columns")
       check(
         !all("tasks").some((t) => t.column === id) &&
-          all(k).filter((c) => c.space === r.space).length > 1,
+          all(k).filter((c) => c.board === r.board).length > 1,
         "Оставьте хотя бы одну колонку и перенесите задачи",
       );
     let changes: Stored[] = [remove(r)];
     if (k === "spaces") {
       check(all(k).length > 1, "Оставьте хотя бы одно пространство");
+      check(
+        all("files")
+          .filter((f) => f.space === id)
+          .every((f) => rights(data, u, f).role !== "none"),
+        "Нельзя удалить пространство с недоступными файлами",
+        403,
+      );
       changes.push(
         ...[...data.values()].filter((t) => t.space === id).map(remove),
       );
@@ -338,12 +370,20 @@ app.all("/api/:kind{/:id}", async (req, res) => {
           .filter((c) => c.task === id || data.get(c.task!)?.space === id)
           .map(remove),
       );
-    if (k === "tags")
+    if (k === "tags") {
+      check(
+        all("tasks")
+          .filter((t) => t.tags?.includes(id!))
+          .every((t) => canChange(data, u, t, "PATCH")),
+        "Тег используется в задачах, которые нельзя редактировать",
+        403,
+      );
       changes.push(
         ...all("tasks")
           .filter((t) => t.tags!.includes(id!))
           .map((t) => ({ ...t, tags: t.tags!.filter((x) => x !== id) })),
       );
+    }
     change(req, ...changes);
     return res.json({ ok: true });
   }
@@ -386,7 +426,7 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       r.permissions = [...new Set<Flag>(grants)];
     }
     if (!prev || b.access !== undefined) {
-      const ids = b.access ?? (u.admin ? "*" : (u.access ?? "*"));
+      const ids = b.access ?? [];
       check(
         ids === "*" ||
           (Array.isArray(ids) &&
@@ -397,8 +437,8 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       );
       check(
         u.admin ||
-          u.access === "*" ||
-          (Array.isArray(ids) && ids.every((id) => allowed(u, id))),
+          (Array.isArray(ids) &&
+            ids.every((id) => data.get(id)?.owner === u.id)),
         "Нельзя передать доступ к чужой доске",
         403,
       );
@@ -423,13 +463,9 @@ app.all("/api/:kind{/:id}", async (req, res) => {
   } else if (k === "spaces") {
     r.name = name();
     if (!prev) {
-      const [s, ...cols] = space(r.name);
-      if (!u.admin && Array.isArray(u.access)) {
-        const updated = { ...u, access: [...u.access, s.id] };
-        record(req, "Доступ к новому пространству", [updated]);
-      }
+      const [s, ...cols] = space(r.name, u.id);
       change(req, s, ...cols);
-      return res.status(201).json(s);
+      return res.status(201).json({ ...pub(s), ...rights(data, u, s) });
     }
   } else if (k === "comments") {
     r.task = get(r.task ?? b.task, "tasks").id;
@@ -469,7 +505,7 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       r.title = str(b.title ?? r.title, 200);
       r.description = str(b.description ?? r.description ?? "", 20000, 0);
       r.column = get(b.column ?? r.column, "columns").id;
-      check(data.get(r.column)!.space === r.space, "Другая доска");
+      check(data.get(r.column)!.board === r.board, "Другая доска");
       for (const field of ["tags", "assignees"] as const) {
         const arr = b[field] ?? r[field] ?? [];
         check(Array.isArray(arr) && arr.length <= 100);
@@ -478,8 +514,13 @@ app.all("/api/:kind{/:id}", async (req, res) => {
           const v = get(x, field === "tags" ? "tags" : "users");
           check(
             field === "tags"
-              ? v.space === r.space
-              : (!v.disabled && allowed(v, r.space)) ||
+              ? v.space === r.space &&
+                  (rights(data, u, data.get(r.space)).role !== "none" ||
+                    all("tasks").some(
+                      (t) => t.board === r.board && t.tags?.includes(x),
+                    ))
+              : (!v.disabled &&
+                  rights(data, v, data.get(r.board!)).role !== "none") ||
                   prev?.assignees?.includes(x),
           );
         }
@@ -495,6 +536,12 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       );
       if (b.newTags !== undefined) {
         check(Array.isArray(b.newTags) && b.newTags.length <= 100);
+        if (b.newTags.length)
+          check(
+            rights(data, u, data.get(r.space)).role !== "none",
+            "Нет доступа к тегам",
+            403,
+          );
         for (const raw of b.newTags) {
           const name = str(raw, 80);
           let tag = [...all("tags"), ...extra].find(
@@ -503,7 +550,11 @@ app.all("/api/:kind{/:id}", async (req, res) => {
               t.name?.toLowerCase() === name.toLowerCase(),
           );
           if (!tag) {
-            check(can(u, "tagCreate"), "Нет права на создание тегов", 403);
+            check(
+              canAt(u, "tagCreate", rights(data, u, data.get(r.space))),
+              "Нет права на создание тегов",
+              403,
+            );
             tag = make("tags", { name, space: r.space, color: 0 });
             extra.push(tag);
           }
@@ -513,8 +564,38 @@ app.all("/api/:kind{/:id}", async (req, res) => {
       }
     }
   }
+  if (k === "tasks" || k === "comments") {
+    const task = k === "tasks" ? r : get(r.task!, "tasks");
+    const notify =
+      task.assignees?.filter(
+        (id) =>
+          id !== u.id &&
+          (k === "comments" ? !prev : !prev?.assignees?.includes(id)),
+      ) || [];
+    for (const id of notify)
+      extra.push(
+        notice(
+          id,
+          task.space!,
+          u.login +
+            (k === "tasks"
+              ? " назначил вам задачу «"
+              : " оставил комментарий к «") +
+            task.title +
+            "»",
+          task.board,
+        ),
+      );
+  }
   change(req, r, ...extra);
-  res.status(prev ? 200 : 201).json({ ...pub(r), token, temporary });
+  res
+    .status(prev ? 200 : 201)
+    .json({
+      ...pub(r),
+      ...(k === "spaces" ? rights(data, u, r) : {}),
+      token,
+      temporary,
+    });
 });
 app.use("/api", (_, res) => res.sendStatus(404));
 app.get("/privacy", (_, res) => res.type("html").send(legalPage("privacy")));

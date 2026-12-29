@@ -11,7 +11,7 @@ export function Description({ text }: { text: string }) {
   );
 }
 type Tool = [string, string, string, string?, string?];
-const tools: Tool[][] = [
+export const tools: Tool[][] = [
   [
     ["format_bold", "Жирный", "**", "**"],
     ["format_italic", "Курсив", "_", "_"],

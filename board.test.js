@@ -214,9 +214,26 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
     assert.equal(logs.includes(s), false);
   const other = (await call("POST", "spaces", { name: "Private" }, 201)).id;
   const privateColumn = (await call("GET", "columns?space=" + other))[0].id;
+  // Anna owns this space. Legacy per-operation flags apply to a member,
+  // while creator privileges survive a change of platform defaults.
   const limited = ["view", "logs", "keys", "taskCreate", "userCreate"];
-  await call("PATCH", "users/" + id, { permissions: limited, access: [space] });
+  await call("PATCH", "users/" + id, { permissions: limited, access: [] });
   token = key;
+  assert.equal((await call("GET", "spaces/" + space)).role, "owner");
+  await call("PATCH", "tasks/" + task, { title: "owner edit" });
+  token = "";
+  const member = await call(
+    "POST",
+    "users",
+    { login: "limited", permissions: limited, access: [space] },
+    201,
+  );
+  await call("POST", "login", { login: "limited", password: member.temporary });
+  await call("POST", "password", { password: "member-secret" });
+  const scopedKey = (await call("POST", "keys", { name: "limited" }, 201))
+    .token;
+  cookie = admin;
+  token = scopedKey;
   const board = await call("GET", "board");
   assert.deepEqual(
     board.spaces.map((s) => s.id),
@@ -247,18 +264,21 @@ test("onboarding, API, board lifecycle and revocation", async (t) => {
   assert.ok(scoped.length && scoped.every((e) => e.space === space));
   await call("POST", "audit/" + deleted.id + "/undo", {}, 403);
   token = "";
-  await call("PATCH", "users/" + id, { permissions: ["keys"], access: "*" });
-  token = key;
+  await call("PATCH", "users/" + member.id, {
+    permissions: ["keys"],
+    access: "*",
+  });
+  token = scopedKey;
   assert.equal((await call("GET", "board")).spaces.length, 0);
   token = "";
-  await call("PATCH", "users/" + id, {
+  await call("PATCH", "users/" + member.id, {
     permissions: ["keys", "view"],
     access: "*",
   });
-  token = key;
+  token = scopedKey;
   assert.equal((await call("GET", "board")).spaces.length, 3);
   token = "";
-  await call("PATCH", "users/" + id, { disabled: true });
-  token = key;
+  await call("PATCH", "users/" + member.id, { disabled: true });
+  token = scopedKey;
   await call("GET", "board", undefined, 401);
 });

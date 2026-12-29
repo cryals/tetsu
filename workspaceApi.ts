@@ -1,0 +1,349 @@
+import type { Express } from "express";
+import type { audit } from "./audit.ts";
+import type { Stored, User, Scope } from "./models.ts";
+import { allowed, can, canAt, flagFor } from "./permissions.ts";
+import { boardColumns, createFile, make } from "./seed.ts";
+import type { openStore } from "./storage.ts";
+
+type Store = Awaited<ReturnType<typeof openStore>>;
+type Db = Map<string, Stored>;
+
+export function check(
+  ok: unknown,
+  msg = "Проверьте данные",
+  status = 400,
+): asserts ok {
+  if (!ok) throw Object.assign(Error(msg), { status });
+}
+export function str(v: unknown, max = 100, min = 1) {
+  check(typeof v === "string" && v.trim().length >= min && v.length <= max);
+  return v.trim();
+}
+export const pub = ({ password, secret, grants, ...r }: Stored) => r;
+export const remove = (r: Stored) => ({ id: r.id, deleted: true });
+
+// A pre-files installation has no space owner. Resolve it from creation history
+// when available. Entire migration is atomic and never re-creates deleted boards.
+export function migrate(store: Store) {
+  const { data, commit } = store;
+  const rows = [...data.values()];
+  const fallback = rows.find(
+    (r) => r.kind === "users" && r.admin && !r.disabled,
+  );
+  for (const space of rows.filter((r) => r.kind === "spaces" && !r.owner)) {
+    const creator = store.creator(space.id);
+    const owner =
+      creator && data.get(creator)?.kind === "users" ? creator : fallback?.id;
+    check(owner, "Не найден владелец пространства");
+    const board = createFile(space.id, owner, "Канбан", "board");
+    const scoped = rows.filter(
+      (r) =>
+        r.space === space.id && (r.kind === "columns" || r.kind === "tasks"),
+    );
+    commit(
+      { ...space, owner },
+      board,
+      ...scoped.map((r) => ({ ...r, board: board.id })),
+    );
+  }
+}
+
+const hidden: Scope = { role: "none" };
+const owner: Scope = { role: "owner" };
+export function rights(data: Db, u: Stored, target?: Stored): Scope {
+  if (!target || u.disabled || !can(u, "view")) return hidden;
+  const file = target.kind === "files" ? target : undefined;
+  const space = file ? data.get(file.space!) : target;
+  if (space?.kind !== "spaces") return hidden;
+  if (u.admin || u.id === space.owner || u.id === file?.owner) return owner;
+  // Only an explicit folder grant cascades, never ownership of someone else's files.
+  for (let f = file; f; f = f.parent ? data.get(f.parent) : undefined) {
+    const grant = f.grants?.[u.id];
+    if (grant) return { role: grant };
+  }
+  const grant = space.grants?.[u.id];
+  if (grant) return { role: grant };
+  if (!allowed(u, space.id)) return hidden;
+  const role =
+    can(u, "taskEdit") || can(u, "taskCreate")
+      ? "edit"
+      : can(u, "comments")
+        ? "comment"
+        : "view";
+  return { role, legacy: true };
+}
+export function boardId(data: Db, r: Stored) {
+  return r.kind === "comments" ? data.get(r.task!)?.board : r.board;
+}
+export function canChange(data: Db, u: User, r: Stored, method: string) {
+  const flag = flagFor(r.kind!, method);
+  if (r.kind === "users" || r.kind === "keys") return can(u, flag);
+  if (r.kind === "spaces" && method === "POST")
+    return can(u, "view") && can(u, "spaceCreate");
+  const board = boardId(data, r);
+  const target =
+    r.kind === "spaces"
+      ? r
+      : r.kind === "tags"
+        ? data.get(r.space!)
+        : data.get(board!);
+  const scope = rights(data, u, target);
+  if (
+    r.kind === "comments" &&
+    method !== "POST" &&
+    scope.role !== "owner" &&
+    r.author !== u.id
+  )
+    return false;
+  return canAt(u, flag, scope);
+}
+function editable(scope: Scope) {
+  return scope.role === "owner" || scope.role === "edit";
+}
+export function notice(user: string, space: string, text: string, file = "") {
+  return make("notices", {
+    owner: user,
+    text,
+    space,
+    file,
+    read: false,
+    created: new Date().toISOString(),
+  });
+}
+export function workspace(
+  app: Express,
+  store: Store,
+  events: ReturnType<typeof audit>,
+) {
+  const { data, commit } = store;
+  const { record, change } = events;
+  const all = (kind: string) =>
+    [...data.values()].filter((r) => r.kind === kind);
+  const target = (id: string) => {
+    const row = data.get(id);
+    check(
+      row && (row.kind === "files" || row.kind === "spaces"),
+      "Объект не найден",
+      404,
+    );
+    return row;
+  };
+  const presented = (u: User, r: Stored) => {
+    const out = pub(r);
+    if (out.parent && rights(data, u, data.get(out.parent)).role === "none")
+      out.parent = "";
+    return { ...out, ...rights(data, u, r) };
+  };
+  const members = (r: Stored) =>
+    all("users")
+      .filter((x) => !x.disabled)
+      .map((x) => ({
+        id: x.id,
+        login: x.login,
+        admin: !!x.admin,
+        ...rights(data, x, r),
+        override: r.grants?.[x.id] ?? null,
+      }));
+  app.get("/api/access/:id", (req, res) => {
+    const r = target(req.params.id);
+    check(
+      rights(data, req.user, r).role === "owner",
+      "Только владелец может управлять доступом",
+      403,
+    );
+    res.json(members(r));
+  });
+  app.post("/api/access/:id", (req, res) => {
+    const r = target(req.params.id);
+    check(
+      rights(data, req.user, r).role === "owner",
+      "Только владелец может управлять доступом",
+      403,
+    );
+    const { user, role } = req.body;
+    const invited = data.get(user);
+    check(
+      invited?.kind === "users" && !invited.disabled,
+      "Участник не найден",
+      404,
+    );
+    const space = r.kind === "spaces" ? r.id : r.space!;
+    check(
+      !invited.admin && user !== r.owner && user !== data.get(space)?.owner,
+      "Нельзя менять доступ владельца",
+    );
+    check(
+      role === null || ["none", "view", "comment", "edit"].includes(role),
+      "Неизвестная роль",
+    );
+    const grants = { ...r.grants };
+    if (role === null) delete grants[user];
+    else grants[user] = role;
+    const next = { ...r, grants };
+    const updates: Stored[] = [next];
+    const level = rights(data, invited, next).role;
+    if (level !== "none" && level !== rights(data, invited, r).role)
+      updates.push(
+        notice(
+          user,
+          space,
+          req.user.login + " открыл доступ к «" + r.name + "»",
+          r.kind === "files" ? r.id : "",
+        ),
+      );
+    record(
+      req,
+      "Права доступа",
+      updates,
+      invited.login + " · " + (role ?? "наследовать"),
+    );
+    res.json(members(next));
+  });
+  function destination(
+    u: User,
+    space: string,
+    parent: string,
+    source?: Stored,
+  ) {
+    const root = target(space);
+    check(root.kind === "spaces");
+    const dest = parent ? target(parent) : root;
+    if (parent)
+      check(
+        dest.type === "folder" && dest.space === space,
+        "Укажите папку этого пространства",
+      );
+    check(
+      editable(rights(data, u, dest)),
+      "Нет прав на создание в этой папке",
+      403,
+    );
+    for (
+      let p: Stored | undefined = dest;
+      p;
+      p = p.parent ? data.get(p.parent) : undefined
+    )
+      check(p.id !== source?.id, "Нельзя вложить папку в саму себя");
+  }
+  app.post("/api/files", (req, res) => {
+    const { space, name, type, parent = "" } = req.body;
+    check(
+      typeof parent === "string" && ["doc", "board", "folder"].includes(type),
+    );
+    destination(req.user, space, parent);
+    const r = createFile(space, req.user.id, str(name), type, parent);
+    change(req, r, ...(type === "board" ? boardColumns(r) : []));
+    res.status(201).json(presented(req.user, r));
+  });
+  app.patch("/api/files/:id", (req, res) => {
+    const r = target(req.params.id),
+      u = req.user;
+    check(r.kind === "files");
+    const access = rights(data, u, r);
+    check(editable(access), "Только чтение", 403);
+    const { parent = r.parent, name = r.name } = req.body;
+    check(typeof parent === "string");
+    if (parent !== r.parent) {
+      // Moving into a shared folder can widen access; only owners can do that.
+      check(
+        access.role === "owner",
+        "Перемещать файлы может только владелец",
+        403,
+      );
+      destination(u, r.space!, parent, r);
+    }
+    const next = {
+      ...r,
+      parent,
+      name: str(name),
+      updated: new Date().toISOString(),
+    };
+    change(req, next);
+    res.json(presented(u, next));
+  });
+  app.delete("/api/files/:id", (req, res) => {
+    const r = target(req.params.id);
+    check(r.kind === "files");
+    check(
+      rights(data, req.user, r).role === "owner",
+      "Только владелец может удалить файл",
+      403,
+    );
+    check(
+      !all("files").some((x) => x.parent === r.id),
+      "Сначала переместите содержимое папки",
+      409,
+    );
+    const related = [...data.values()].filter(
+      (x) => x.file === r.id || boardId(data, x) === r.id,
+    );
+    change(req, remove(r), ...related.map(remove));
+    res.json({ ok: true });
+  });
+  app.get("/api/chat/:space", (req, res) => {
+    const r = target(req.params.space);
+    check(
+      r.kind === "spaces" && rights(data, req.user, r).role !== "none",
+      "Нет доступа к чату",
+      403,
+    );
+    res.json(
+      all("chat")
+        .filter((x) => x.space === r.id)
+        .sort(byTime)
+        .slice(-200),
+    );
+  });
+  app.post("/api/chat/:space", (req, res) => {
+    const r = target(req.params.space);
+    check(
+      r.kind === "spaces" &&
+        canAt(req.user, "comments", rights(data, req.user, r)),
+      "Нет доступа к чату",
+      403,
+    );
+    const text = str(req.body.text, 4000);
+    const message = make("chat", {
+      author: req.user.id,
+      space: r.id,
+      text,
+      created: new Date().toISOString(),
+    });
+    const mentions = all("users")
+      .filter(
+        (user) =>
+          user.id !== req.user.id &&
+          text.includes("@" + user.login) &&
+          rights(data, user, r).role !== "none",
+      )
+      .map((user) =>
+        notice(
+          user.id,
+          r.id,
+          req.user.login + " упомянул вас в чате «" + r.name + "»",
+        ),
+      );
+    record(req, "Сообщение в чате", [message, ...mentions]);
+    res.status(201).json(message);
+  });
+  function byTime(a: Stored, b: Stored) {
+    return a.created!.localeCompare(b.created!);
+  }
+  function notices(u: User) {
+    return all("notices").filter(
+      (n) =>
+        n.owner === u.id &&
+        rights(data, u, data.get(n.file || n.space!)).role !== "none",
+    );
+  }
+  app.get("/api/notifications", (req, res) =>
+    res.json(notices(req.user).sort(byTime).reverse().slice(0, 100)),
+  );
+  app.post("/api/notifications/read", (req, res) => {
+    const rows = notices(req.user)
+      .filter((n) => !n.read)
+      .map((n) => ({ ...n, read: true }));
+    if (rows.length) commit(...rows);
+    res.json({ ok: true });
+  });
+}

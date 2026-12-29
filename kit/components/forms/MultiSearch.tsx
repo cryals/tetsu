@@ -25,7 +25,9 @@ export function MultiSearch({
   const root = useRef<HTMLDivElement>(null);
   const term = query.trim().toLowerCase();
   const matches = (
-    spaces ? [{ value: "*", label: "* Все пространства" }, ...options] : options
+    spaces && create
+      ? [{ value: "*", label: "* Все пространства" }, ...options]
+      : options
   )
     .filter(
       (o) =>
@@ -106,7 +108,7 @@ export function MultiSearch({
           value={query}
           maxLength={80}
           onChange={(v) => {
-            if (spaces && v.trim() === "*") {
+            if (spaces && create && v.trim() === "*") {
               add("*");
               return;
             }
@@ -115,7 +117,9 @@ export function MultiSearch({
           }}
           placeholder={
             spaces
-              ? "Название или * для всех"
+              ? create
+                ? "Название или * для всех"
+                : "Название пространства"
               : tags
                 ? create
                   ? "Введите тег и нажмите Enter"

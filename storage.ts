@@ -68,6 +68,7 @@ export async function openStore(dir: string, config: PoolOptions | null) {
     category = "",
     offset = 0,
     spaces: string[] | null = null,
+    visible?: (entry: Entry) => boolean,
   ) {
     if (id)
       return JSON.parse(
@@ -77,23 +78,35 @@ export async function openStore(dir: string, config: PoolOptions | null) {
             .get(id)?.body || "null",
         ),
       );
-    return db
+    const matching = db
       .prepare(
         `SELECT body FROM items WHERE id LIKE 'log:%'
       AND (? IS NULL OR json_extract(body,'$.space') IN (SELECT value FROM json_each(?))) AND (?='' OR json_extract(body,'$.category')=?)
       AND (?='' OR instr(json_extract(body,'$.search'),?)>0)
-      ORDER BY json_extract(body,'$.at') DESC,id DESC LIMIT 50 OFFSET ?`,
+      ORDER BY json_extract(body,'$.at') DESC,id DESC LIMIT ? OFFSET ?`,
       )
-      .all(
+      .iterate(
         spaces ? JSON.stringify(spaces) : null,
         spaces ? JSON.stringify(spaces) : null,
         category,
         category,
         search,
         search.toLowerCase(),
-        offset,
-      )
-      .map((r) => JSON.parse(String(r.body)));
+        visible ? -1 : 50,
+        visible ? 0 : offset,
+      );
+    const result: Entry[] = [];
+    for (const row of matching) {
+      const entry = JSON.parse(String(row.body)) as Entry;
+      if (visible && !visible(entry)) continue;
+      if (visible && offset > 0) {
+        offset--;
+        continue;
+      }
+      result.push(entry);
+      if (result.length >= 50) break;
+    }
+    return result;
   }
   let running: Promise<void> | null;
   async function flush() {
@@ -122,6 +135,16 @@ export async function openStore(dir: string, config: PoolOptions | null) {
   return {
     data,
     history,
+    creator(space: string) {
+      return db
+        .prepare(
+          `SELECT json_extract(body,'$.actorId') AS actor FROM items
+        WHERE id LIKE 'log:%' AND json_extract(body,'$.action')='Создание'
+        AND json_extract(body,'$.changes[0].after.id')=?
+        ORDER BY json_extract(body,'$.at') LIMIT 1`,
+        )
+        .get(space)?.actor as string | undefined;
+    },
     commit,
     async close() {
       clearInterval(timer);

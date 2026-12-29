@@ -1,3 +1,4 @@
+import type { Scope } from "./models.ts";
 export const flags = {
   view: "Просмотр",
   taskCreate: "Создание карточек",
@@ -27,6 +28,15 @@ export type Access = {
 export const defaults: Flag[] = ["view", "taskCreate", "taskEdit", "comments"];
 export function can(u: Access, flag: Flag) {
   return !!u.admin || (u.permissions ?? defaults).includes(flag);
+}
+export function canAt(u: Access, flag: Flag, target?: Scope) {
+  if (!target || !can(u, "view") || target.role === "none") return false;
+  if (u.admin || target.role === "owner" || flag === "view") return true;
+  if (target.legacy) return can(u, flag);
+  if (flag === "spaceEdit" || flag === "spaceDelete") return false;
+  return (
+    target.role === "edit" || (target.role === "comment" && flag === "comments")
+  );
 }
 export function allowed(u: Access, id: string | undefined) {
   return (

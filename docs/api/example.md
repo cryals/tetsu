@@ -22,4 +22,4 @@ request PATCH "tasks/$task" "{\"column\":\"$next\"}"
 request POST comments "{\"task\":\"$task\",\"text\":\"Взял в работу\"}"
 ```
 
-Сценарий записывает данные. Используйте тестовое пространство и права view, keys, spaceCreate, tagCreate, taskCreate, taskEdit и comments. При повторном запуске создаётся ещё одно пространство.
+Сценарий записывает данные. Используйте тестовое пространство и права view, keys и spaceCreate. При повторном запуске создаётся ещё одно пространство.

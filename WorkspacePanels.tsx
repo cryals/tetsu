@@ -1,0 +1,504 @@
+import { useState, useEffect, useRef } from "react";
+import type {
+  AccessMember,
+  Role,
+  Space,
+  WorkspaceFile,
+  ChatMessage,
+  Notice,
+  User,
+} from "./models";
+import { Textarea, Search } from "./kit/components/forms";
+import { canAt } from "./permissions";
+import { Badge } from "./kit/components/data-feedback";
+import { Button } from "./kit/components/button";
+import { Modal } from "./kit/components/overlays";
+import { Icon } from "./kit/components/icons";
+
+export type Api = (
+  path: string,
+  body?: unknown,
+  method?: string,
+) => Promise<any>;
+const time = (value: string) =>
+  new Date(value).toLocaleTimeString("ru", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const date = (value: string) =>
+  new Date(value).toLocaleDateString("ru", { day: "numeric", month: "short" });
+const initials = (login: string) =>
+  login
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p.charAt(0))
+    .join("")
+    .toUpperCase();
+
+export const roles: Record<Role, string> = {
+  none: "Нет доступа",
+  view: "Просмотр",
+  comment: "Комментарии",
+  edit: "Редактирование",
+  owner: "Владелец",
+};
+const accessChoices = [
+  ["view", "visibility", "Открывать и читать"],
+  ["comment", "chat_bubble_outline", "Читать и оставлять комментарии"],
+  ["edit", "edit", "Изменять содержимое и комментировать"],
+  ["none", "block", "Запретить доступ, включая унаследованный"],
+] as const;
+
+export function AccessPanel({
+  target,
+  api,
+  refresh,
+  close,
+}: {
+  target: Space | WorkspaceFile;
+  api: Api;
+  refresh: () => Promise<unknown>;
+  close: () => void;
+}) {
+  const [members, setMembers] = useState<AccessMember[]>();
+  const [query, search] = useState("");
+  const [chosen, pick] = useState<AccessMember>();
+  const [choice, choose] = useState<Role | null>(null);
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const [saved, report] = useState("");
+  const path = "access/" + target.id;
+  const inherit =
+    "type" in target ? "Из папки или пространства" : "Из настроек аккаунта";
+  useEffect(() => {
+    let alive = true;
+    api(path)
+      .then((list) => {
+        if (alive) setMembers(list);
+      })
+      .catch((e) => {
+        if (alive) fail(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [path, api]);
+  const rows = members
+    ?.filter((u) =>
+      u.login.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.role !== "none" || !!b.override) -
+          Number(a.role !== "none" || !!a.override) ||
+        a.login.localeCompare(b.login, "ru"),
+    );
+  async function save() {
+    if (!chosen || busy) return;
+    working(true);
+    fail("");
+    try {
+      const list: AccessMember[] = await api(path, {
+        user: chosen.id,
+        role: choice,
+      });
+      const result = list.find((u) => u.id === chosen.id);
+      setMembers(list);
+      report(
+        chosen.login +
+          " · " +
+          (result ? roles[result.role] : "Права обновлены"),
+      );
+      pick(undefined);
+      search("");
+      await refresh();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={close}
+      title={"Доступ · " + target.name}
+      className="ws-modal"
+    >
+      <div className="ws-access">
+        {!chosen ? (
+          <>
+            <p>
+              {"type" in target
+                ? target.type === "folder"
+                  ? "Права папки действуют и на вложенные файлы, если у них нет своих правил."
+                  : "Здесь можно открыть только этот файл или изменить унаследованные права."
+                : "Права пространства действуют на чат и все файлы без отдельных правил."}
+            </p>
+            <Search
+              placeholder="Найти по логину и пригласить"
+              value={query}
+              onChange={(q) => {
+                search(q);
+                report("");
+              }}
+            />
+            {saved && (
+              <p role="status">
+                <Icon name="check_circle" /> {saved}
+              </p>
+            )}
+            <div className="ws-members">
+              {!members && !error && <p>Загрузка…</p>}
+              {rows?.length === 0 && <p>Никого не найдено</p>}
+              {rows?.map((u) => (
+                <button
+                  type="button"
+                  className="ws-member"
+                  key={u.id}
+                  disabled={u.role === "owner"}
+                  onClick={() => {
+                    pick(u);
+                    choose(u.override ?? (u.role === "none" ? "view" : null));
+                    fail("");
+                    report("");
+                  }}
+                >
+                  <span className="ws-initial">{initials(u.login)}</span>
+                  <span className="ws-label">
+                    {u.login}
+                    {u.role !== "owner" && (
+                      <small>
+                        {u.override ? "Отдельное правило" : inherit}
+                      </small>
+                    )}
+                  </span>
+                  <span>
+                    {u.admin
+                      ? "Администратор"
+                      : u.role === "none" && !u.override
+                        ? "Пригласить"
+                        : roles[u.role]}
+                  </span>
+                  {u.role !== "owner" ? (
+                    <Icon name="chevron_right" />
+                  ) : (
+                    <Icon name="lock" />
+                  )}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="ws-line">
+              <Button
+                variant="ghost"
+                icon="arrow_back"
+                ariaLabel="К списку участников"
+                onClick={() => {
+                  pick(undefined);
+                  fail("");
+                }}
+              />
+              <strong className="ws-label">{chosen.login}</strong>
+              <span>{roles[chosen.role]}</span>
+            </div>
+            <div className="ws-members">
+              {(
+                [[null, "account_tree", inherit], ...accessChoices] as const
+              ).map(([role, icon, details]) => (
+                <button
+                  type="button"
+                  className="ws-member"
+                  key={role ?? "inherit"}
+                  aria-pressed={choice === role}
+                  onClick={() => choose(role)}
+                >
+                  <Icon name={icon} size={19} />
+                  <span className="ws-label">
+                    {role ? roles[role] : "Наследовать"}
+                    <small>{details}</small>
+                  </span>
+                  {choice === role && <Icon name="check" />}
+                </button>
+              ))}
+            </div>
+            <Button
+              variant="primary"
+              icon="check"
+              loading={busy}
+              disabled={chosen.override === choice}
+              onClick={save}
+            >
+              {chosen.role === "none" && choice && choice !== "none"
+                ? "Пригласить"
+                : "Сохранить права"}
+            </Button>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+export function Chat({
+  space,
+  users,
+  api,
+  me,
+}: {
+  space: Space;
+  users: User[];
+  api: Api;
+  me: User;
+}) {
+  const [messages, display] = useState<ChatMessage[]>();
+  const [text, change] = useState("");
+  const [expanded, toggle] = useState(localStorage.chatHidden !== "1");
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const [offline, setOffline] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const path = "chat/" + space.id;
+  const sequence = useRef(0);
+  useEffect(() => {
+    if (!expanded) return;
+    follow.current = true;
+    let alive = true;
+    const load = async () => {
+      if (document.hidden) return;
+      const ticket = ++sequence.current;
+      try {
+        const list = await api(path);
+        if (alive && ticket === sequence.current) {
+          display(list);
+          setOffline("");
+        }
+      } catch (e) {
+        if (alive) setOffline((e as Error).message);
+      }
+    };
+    load();
+    const id = setInterval(load, 2500);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [path, expanded, api]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [messages, expanded]);
+  async function send() {
+    if (!text.trim() || busy) return;
+    working(true);
+    fail("");
+    try {
+      await api(path, { text: text.trim() });
+      change((current) => (current === text ? "" : current));
+      follow.current = true;
+      const ticket = ++sequence.current;
+      const next = await api(path);
+      if (sequence.current === ticket) display(next);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <section className={"ws-chat" + (expanded ? " is-open" : "")}>
+      <button
+        type="button"
+        className="ws-chat-head"
+        aria-expanded={expanded}
+        onClick={() => {
+          localStorage.chatHidden = expanded ? "1" : "0";
+          toggle(!expanded);
+        }}
+      >
+        <Icon name="forum" size={17} />
+        <span className="ws-label">Чат пространства</span>
+        <Icon name={expanded ? "expand_more" : "expand_less"} />
+      </button>
+      {expanded && (
+        <>
+          <div
+            ref={scroller}
+            className="ws-messages"
+            role="log"
+            aria-label="Чат пространства"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              follow.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+            }}
+          >
+            {!messages && !offline && <div>Загрузка…</div>}
+            {messages?.length === 0 && <div>Сообщений пока нет</div>}
+            {messages?.map((m, index) => {
+              const name =
+                users.find((u) => u.id === m.author)?.login || "Пользователь";
+              const prev = messages[index - 1];
+              const sameDate = prev && date(prev.created) === date(m.created);
+              const grouped =
+                sameDate &&
+                prev.author === m.author &&
+                time(prev.created) === time(m.created);
+              return (
+                <div key={m.id}>
+                  {!sameDate &&
+                    date(m.created) !== date(new Date().toISOString()) && (
+                      <div className="ws-date">{date(m.created)}</div>
+                    )}
+                  {!grouped && (
+                    <div className="ws-line">
+                      <strong className="ws-label">
+                        {me.id === m.author ? "Вы" : name}
+                      </strong>
+                      <time title={new Date(m.created).toLocaleString("ru")}>
+                        {time(m.created)}
+                      </time>
+                    </div>
+                  )}
+                  <p>{m.text}</p>
+                </div>
+              );
+            })}
+          </div>
+          {(offline || error) && <p role="alert">{error || offline}</p>}
+          {canAt(me, "comments", space) && (
+            <form
+              className="ws-compose"
+              onSubmit={(e) => {
+                e.preventDefault();
+                send();
+              }}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing &&
+                  e.target instanceof HTMLTextAreaElement
+                ) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            >
+              <Textarea
+                maxLength={4000}
+                value={text}
+                placeholder="Сообщение…"
+                rows={Math.min(4, text.split("\n").length)}
+                onChange={change}
+              />
+              <Button
+                type="submit"
+                variant="ghost"
+                icon="send"
+                disabled={busy || !text.trim()}
+                ariaLabel="Отправить сообщение"
+              />
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function Notifications({
+  api,
+  visit,
+}: {
+  api: Api;
+  visit: (notice: Notice) => void;
+}) {
+  const [open, toggle] = useState(false);
+  const [error, fail] = useState("");
+  const [items, set] = useState<Notice[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const list = await api("notifications");
+        if (alive) {
+          set(list);
+          fail("");
+        }
+      } catch (e) {
+        if (alive) fail((e as Error).message);
+      }
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [api, open]);
+  const count = items.filter((n) => !n.read).length;
+  return (
+    <>
+      <span className="ws-bell">
+        <Button
+          icon="notifications"
+          variant="ghost"
+          ariaLabel="Уведомления"
+          onClick={() => toggle(true)}
+        />
+        {count > 0 && <Badge>{count}</Badge>}
+      </span>
+      <Modal open={open} onClose={() => toggle(false)} title="Уведомления">
+        <div className="ws-access">
+          {count > 0 && (
+            <Button
+              variant="ghost"
+              icon="done_all"
+              onClick={async () => {
+                try {
+                  await api("notifications/read", {});
+                  set(items.map((n) => ({ ...n, read: true })));
+                } catch (e) {
+                  fail((e as Error).message);
+                }
+              }}
+            >
+              Прочитать все
+            </Button>
+          )}
+          {!items.length && !error && <p>Уведомлений пока нет</p>}
+          {error && <p role="alert">{error}</p>}
+          {items.map((n) => (
+            <button
+              className="ws-member"
+              key={n.id}
+              onClick={() => {
+                toggle(false);
+                visit(n);
+              }}
+            >
+              <Icon name={n.read ? "drafts" : "mail"} />
+              <span className="ws-label">
+                {n.text}
+                <small>
+                  {date(n.created)} · {time(n.created)}
+                </small>
+              </span>
+              <Icon name="chevron_right" />
+            </button>
+          ))}
+        </div>
+      </Modal>
+    </>
+  );
+}

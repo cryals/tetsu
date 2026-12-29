@@ -1,14 +1,14 @@
 import wordmark from "./docs/assets/tetsu-texted.svg";
 import { Editor, Description } from "./Markdown";
-import { can, defaults, flags, flagFor, type Flag } from "./permissions";
+import { can, canAt, defaults, flags, flagFor, type Flag } from "./permissions";
 import { MultiSearch } from "./kit/components/forms/MultiSearch";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
 import type { User, Board, Task, Tag, Draft, Entry } from "./models";
 import { Icon as SymbolIcon } from "./kit/components/icons";
 import { Card } from "./kit/components/layout";
-import { Nav, Navbar } from "./kit/components/navigation";
-import { Modal, Offcanvas } from "./kit/components/overlays";
+import { Nav } from "./kit/components/navigation";
+import { Modal } from "./kit/components/overlays";
 import { Comment } from "./kit/components/content";
 import {
   Search,
@@ -38,6 +38,18 @@ import "@fontsource-variable/inter";
 import "./kit/design-system/scss/index.scss";
 import "./kit/components/button/styles/index.scss";
 import "./style.css";
+import Workspace from "./WorkspaceShell";
+const Document = React.lazy(() => import("./Document"));
+
+function readLocation() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  return {
+    sid: params.get("space") ?? localStorage.space,
+    activeId: params.get("file") ?? undefined,
+    mine: params.has("mine"),
+  };
+}
+
 async function api(
   path: string,
   body?: unknown,
@@ -110,7 +122,7 @@ const Primary = ({
 function App() {
   const [me, M] = state<User | null>(),
     [data, D] = state<Board | null>(),
-    [sid, S] = state(localStorage.space),
+    [{ sid, activeId, mine }, setLocation] = state(readLocation),
     [modal, O] = state<{ type: string; row: Draft } | null>(),
     [error, E] = state(""),
     [q, Q] = state(""),
@@ -124,9 +136,20 @@ function App() {
       due?: string;
       status?: string;
     }>({}),
-    [mine, H] = state(false),
-    [side, B] = state(false),
     [busy, W] = state(false);
+  const requested = data?.files.find(
+    (x) => x.id === activeId && x.type !== "folder",
+  );
+  const space =
+    data?.spaces.find((x) => x.id === (requested?.space || sid)) ||
+    data?.spaces[0];
+  const files =
+    data?.files.filter((x) => x.space === space?.id && x.type !== "folder") ||
+    [];
+  const file =
+    mine || activeId === ""
+      ? undefined
+      : requested || files.find((x) => x.type === "board") || files[0];
   effect(() => {
     if (!mine || mineTable) return;
     const mobile = matchMedia("(max-width: 720px)");
@@ -166,11 +189,12 @@ function App() {
       const contextSpace =
         modal?.row.space ||
         data.tasks.find((t) => t.id === el.dataset.id)?.space ||
-        sid;
+        space?.id;
       const board =
         data.spaces.find((x) => x.id === contextSpace) || data.spaces[0];
       const context = [
         board?.name,
+        modal?.row.board || file?.id,
         modal?.type,
         modal?.row.title || modal?.row.login || modal?.row.name,
         modal?.row.id,
@@ -182,14 +206,62 @@ function App() {
     };
     document.addEventListener("click", trace, true);
     return () => document.removeEventListener("click", trace, true);
-  }, [me, data, sid, modal]);
+  }, [me, data, space?.id, file?.id, modal]);
   function open(type?: string, row: Draft = {}) {
     if (type === "team") searchPeople("");
     O(type ? { type, row } : null);
     E("");
-    B(false);
   }
-  const refresh = async () => D(await api("board"));
+  const latest = React.useRef(0);
+  const refresh = React.useCallback(async () => {
+    const request = ++latest.current;
+    const board = await api("board");
+    if (request === latest.current) D(board);
+  }, []);
+  function navigate(
+    spaceId: string,
+    fileId?: string,
+    personal = false,
+    push = true,
+  ) {
+    const params = new URLSearchParams();
+    if (spaceId) params.set("space", spaceId);
+    if (fileId !== undefined) params.set("file", fileId);
+    if (personal) params.set("mine", "1");
+    const hash = "#" + params.toString();
+    if (push && location.hash !== hash) history.pushState(null, "", hash);
+    localStorage.space = spaceId;
+    setLocation({ sid: spaceId, activeId: fileId, mine: personal });
+    setProject("");
+    Q("");
+    F({});
+    open();
+  }
+  effect(() => {
+    const restore = () => {
+      const { sid, activeId, mine } = readLocation();
+      navigate(sid, activeId, mine, false);
+    };
+    window.addEventListener("hashchange", restore);
+    return () => window.removeEventListener("hashchange", restore);
+  }, []);
+  effect(() => {
+    document.title =
+      (mine
+        ? "Мои задачи"
+        : file?.name || space?.name || "Рабочее пространство") + " · tetsu";
+  }, [mine, file?.name, space?.name]);
+  effect(() => {
+    if (!data || !modal) return;
+    if (
+      (modal.row.board && !data.files.some((x) => x.id === modal.row.board)) ||
+      (modal.type === "tasks" &&
+        modal.row.id &&
+        !data.tasks.some((t) => t.id === modal.row.id))
+    )
+      open();
+  }, [data, modal]);
+
   effect(() => {
     api("me")
       .catch(() => (sessionStorage.demoExit ? null : api("demo", {})))
@@ -297,13 +369,31 @@ function App() {
     );
   const { spaces, users, comments, keys } = data!;
   const current = users.find((u) => u.id === me.id) || me;
-  const has = (flag: Flag) => can(current, flag);
-  const s = spaces.find((x) => x.id === sid) ||
-      spaces[0] || { id: "", name: "Нет доступных пространств" },
-    cols = data!.columns.filter((x) => x.space === s.id).sort(sorted),
+  const { type: k = "", row: r = {} } = modal || {},
+    path = k + (r.id ? "/" + r.id : "");
+  const s = space || { id: "", name: "Нет доступных пространств" };
+  const boardById = new Map(
+    data!.files.filter((x) => x.type === "board").map((x) => [x.id, x]),
+  );
+  const activeSpace = r.space || s.id;
+  const activeBoard = r.board ? boardById.get(r.board) : file;
+  const has = (flag: Flag) => {
+    if (/^(task|column|comments)/.test(flag))
+      return !!activeBoard && canAt(current, flag, activeBoard);
+    if (/^(tag|spaceEdit|spaceDelete)/.test(flag))
+      return canAt(
+        current,
+        flag,
+        spaces.find((x) => x.id === activeSpace),
+      );
+    return can(current, flag);
+  };
+  const cols = data!.columns.filter((x) => x.board === file?.id).sort(sorted),
     tags = data!.tags.filter((x) => x.space === s.id),
-    tasks = data!.tasks.filter((x) => x.space === s.id).sort(sorted),
-    people = users.filter((u) => !u.disabled && u.memberOf?.includes(s.id));
+    tasks = data!.tasks.filter((x) => x.board === file?.id).sort(sorted),
+    people = users.filter(
+      (u) => !u.disabled && file && u.boardIds?.includes(file.id),
+    );
   const user = (id: string) =>
     users.find((x) => x.id === id) || {
       ...me,
@@ -332,19 +422,12 @@ function App() {
     </Badge>
   );
   function select(id: string) {
-    S(id);
-    localStorage.space = id;
-    H(false);
-    Q("");
-    F({});
-    open();
+    navigate(id);
   }
-  const { type: k = "", row: r = {} } = modal || {},
-    path = k + (r.id ? "/" + r.id : "");
   async function save(b: object) {
     const result = await api(path, b, r.id ? "PATCH" : "POST");
     await refresh();
-    if (k === "spaces") select(result.id);
+    if (k === "spaces") navigate(result.id, r.id ? file?.id : undefined);
     else if (result.temporary || result.token) open("secret", result);
     else
       open(
@@ -359,7 +442,7 @@ function App() {
         "Удалить «" +
           (row.title || row.name || row.text) +
           "»" +
-          (kind === "spaces" ? " со всеми задачами" : "") +
+          (kind === "spaces" ? " со всеми файлами и сообщениями" : "") +
           "?",
       )
     )
@@ -420,7 +503,7 @@ function App() {
     spaces: r.id ? "Пространство" : "Новое пространство",
     columns: r.id ? "Колонка" : "Новая колонка",
     tags: r.id ? "Изменить тег" : "Новый тег",
-    team: "Участники",
+    team: "Пользователи",
     workspace: "Пространства",
     users: r.id ? "Права пользователя" : "Новый аккаунт",
     labels: "Теги",
@@ -431,7 +514,12 @@ function App() {
     profile: me.login,
   };
   const addTask = (column: string) =>
-    open("tasks", { column, assignees: mine ? [me.id] : [] });
+    open("tasks", {
+      column,
+      board: file?.id,
+      space: s.id,
+      assignees: mine ? [me.id] : [],
+    });
   function card(t: Task) {
     const n = comments.filter((c) => c.task === t.id).length;
     const done = statuses.get(t.column)?.done;
@@ -447,7 +535,7 @@ function App() {
         tabIndex={0}
         data-target={t.title}
         data-id={t.id}
-        draggable={has("taskEdit")}
+        draggable={canAt(current, "taskEdit", boardById.get(t.board))}
         onDragStart={(e: React.DragEvent) =>
           e.dataTransfer.setData("text/plain", t.id)
         }
@@ -490,7 +578,11 @@ function App() {
         }
       >
         <div className="row tags">
-          {mine && <Label icon="folder">{projects.get(t.space)}</Label>}
+          {mine && (
+            <Label icon="folder">
+              {projects.get(t.space)} / {boardById.get(t.board)?.name}
+            </Label>
+          )}
           {data!.tags.filter((x) => t.tags.includes(x.id)).map(tag)}
         </div>
         {t.description && (
@@ -504,32 +596,16 @@ function App() {
     );
   }
 
-  const navigation = [
-    { id: "board", label: "Доска", icon: "view_kanban" },
-    { id: "mine", label: "Мои задачи", icon: "task_alt" },
-    { id: "team", label: "Участники", icon: "groups" },
-  ];
   const personal = [
     ...(has("logs") && has("view")
       ? [{ id: "audit", label: "Журнал действий", icon: "history" }]
       : []),
     ...(has("keys") ? [{ id: "api", label: "Ключи API", icon: "key" }] : []),
-    { id: "profile", label: me.login, icon: "account_box" },
+    { id: "team", label: "Пользователи", icon: "groups" },
   ];
-  function navigate(id: string) {
-    if (id === "board" || id === "mine") {
-      H(id === "mine");
-      setProject("");
-      B(false);
-      Q("");
-      F({});
-    } else open(id);
-  }
-
   const editTask = !r.id || has("taskEdit");
-  const activeSpace = r.space || s.id;
   const taskCols = data!.columns
-    .filter((c) => c.space === activeSpace)
+    .filter((c) => c.board === activeBoard?.id)
     .sort(sorted);
   const taskTags = data!.tags.filter((t) => t.space === activeSpace);
   const normalize = (value: string) =>
@@ -577,6 +653,7 @@ function App() {
             t.description,
             t.id,
             projects.get(t.space),
+            boardById.get(t.board)?.name,
             col?.name,
             t.due,
             ...t.tags.map((id) => tagById.get(id)?.name),
@@ -604,310 +681,314 @@ function App() {
   // Match the nth occurrence of each status across projects.
   const groups = new Map<string, typeof cols>();
   const occurrences = new Map<string, number>();
-  const assignedSpaces = new Set(scopeTasks.map((t) => t.space));
+  const assignedBoards = new Set(scopeTasks.map((t) => t.board));
   for (const column of [...filteredColumns].sort(sorted)) {
-    if (mine && !project && !assignedSpaces.has(column.space)) continue;
+    if (mine && !assignedBoards.has(column.board)) continue;
     const name = column.name.trim().toLowerCase();
-    const key = column.space + ":" + name;
+    const key = column.board + ":" + name;
     const index = occurrences.get(key) ?? 0;
     occurrences.set(key, index + 1);
-    const id = mine && !project ? index + ":" + name : column.id;
+    const id = mine ? index + ":" + name : column.id;
     groups.set(id, [...(groups.get(id) || []), column]);
   }
 
   return (
     <div className="shell">
-      <Navbar
-        brand={<Brand />}
-        items={navigation}
-        activeId={mine ? "mine" : "board"}
-        onSelect={navigate}
-        rightSlot={
-          <>
-            <div className="row personal">
-              {personal.map((item) => (
-                <Button
-                  key={item.id}
-                  variant="ghost"
-                  icon={item.icon}
-                  onClick={() => open(item.id)}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-            <Button
-              className="mobileMenu"
-              icon="menu"
-              ariaLabel="Меню"
-              onClick={() => B(true)}
+      <Workspace
+        key={me.id}
+        data={data!}
+        space={space}
+        file={file}
+        mine={mine}
+        me={current}
+        open={open}
+        refresh={refresh}
+        api={api}
+        navigate={navigate}
+      >
+        {file?.type === "doc" ? (
+          <React.Suspense
+            fallback={<div className="docLoading">Открываем документ…</div>}
+          >
+            <Document
+              key={file.id}
+              file={file}
+              users={users}
+              me={current}
+              api={api}
             />
-          </>
-        }
-      />
-      <Offcanvas title="Меню" side="left" open={side} onClose={() => B(false)}>
-        <Nav items={[...navigation, ...personal]} onSelect={navigate} />
-      </Offcanvas>
-      <main>
-        <section className="row tools">
-          {mine ? (
-            <div className="row workspace personalTasks">
-              <h1>Мои задачи</h1>
-              <Select
-                className="projectSelect"
-                value={project}
-                options={[
-                  { value: "", label: "Все проекты" },
-                  ...spaces.map((x) => ({ value: x.id, label: x.name })),
-                ]}
-                onChange={(v) => {
-                  setProject(v);
-                  F({});
-                }}
-              />
-            </div>
-          ) : (
-            <div className="row workspace">
-              <Button
-                variant="ghost"
-                size="large"
-                icon="expand_more"
-                iconPosition="right"
-                onClick={() => open("workspace")}
-              >
-                {s.name}
-              </Button>
-              {s.id && (has("spaceEdit") || has("spaceDelete")) && (
-                <Icon
-                  i={Ellipsis}
-                  label="Настроить пространство"
-                  click={() => open("spaces", s)}
-                />
-              )}
-            </div>
-          )}
-          {s.id && (
-            <>
-              <Search
-                placeholder="Поиск по задачам, тегам, людям"
-                value={q}
-                onChange={Q}
-              />
-              <Button icon="filter_list" onClick={() => open("filters")}>
-                Фильтры {count || ""}
-              </Button>
-              <ButtonGroup>
-                <Button
-                  selected={!table}
-                  icon="view_kanban"
-                  title="Канбан"
-                  ariaLabel="Канбан"
-                  onClick={() => setTable(false)}
-                />
-                <Button
-                  selected={table}
-                  icon="table_rows"
-                  title="Таблица"
-                  ariaLabel="Таблица"
-                  onClick={() => setTable(true)}
-                />
-              </ButtonGroup>
-              {!mine && has("columnCreate") && (
-                <Button icon="add_column_right" onClick={() => open("columns")}>
-                  Колонка
-                </Button>
-              )}
-              {!mine && has("taskCreate") && (
-                <Button
-                  variant="primary"
-                  icon="add"
-                  onClick={() => addTask(cols[0].id)}
-                >
-                  Новая задача
-                </Button>
-              )}
-            </>
-          )}
-        </section>
-        {!s.id && (
-          <p>
-            {has("spaceCreate") && has("view") ? (
-              <Button icon="add" onClick={() => open("spaces")}>
-                Создать пространство
-              </Button>
-            ) : (
-              "Обратитесь к администратору за доступом к доске."
-            )}
-          </p>
-        )}
-        {!k && err}
-        {(q || count > 0 || mine) && (
-          <div className="row resultline">
-            Найдено задач · {results.length}
-            {(q || count > 0) && (
-              <Button
-                size="small"
-                variant="ghost"
-                icon="close"
-                onClick={() => {
-                  Q("");
-                  F({});
-                }}
-              >
-                Сбросить
-              </Button>
-            )}
-          </div>
-        )}
-        {table ? (
-          <div className="tablePane">
-            {results.length ? (
-              <Table
-                selectable
-                onSelectRow={(row) => open("tasks", row)}
-                rows={results.map((t) => ({
-                  ...t,
-                  projectName: projects.get(t.space) || "",
-                  status: statuses.get(t.column)?.name || "",
-                }))}
-                columns={[
-                  {
-                    key: "title",
-                    header: "Задача",
-                    sortable: true,
-                    render: (_, t) => <strong>{t.title}</strong>,
-                  },
-                  { key: "projectName", header: "Проект", sortable: true },
-                  { key: "status", header: "Колонка", sortable: true },
-                  {
-                    key: "tags",
-                    header: "Теги",
-                    render: (_, t) => (
-                      <div className="row tags">
-                        {data!.tags
-                          .filter((x) => t.tags.includes(x.id))
-                          .map(tag)}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "assignees",
-                    header: "Исполнители",
-                    render: (_, t) =>
-                      t.assignees.map((x) => user(x).login).join(", ") || "—",
-                  },
-                  {
-                    key: "due",
-                    header: "Срок",
-                    sortable: true,
-                    render: (_, t) => (t.due ? date(t.due) : "—"),
-                  },
-                ]}
-              />
-            ) : (
-              <Placeholder
-                icon="task_alt"
-                title={
-                  q || count ? "По запросу ничего не найдено" : "Задач нет"
-                }
-              />
-            )}
-          </div>
+          </React.Suspense>
         ) : (
-          <div className="board">
-            {!groups.size && mine && (
-              <Placeholder icon="task_alt" title="Задач нет" />
-            )}
-            {[...groups.values()].map((group, i) => {
-              const c = group[0];
-              const status =
-                [
-                  "radio_button_unchecked",
-                  "pending",
-                  "rate_review",
-                  "check_circle",
-                ][i] || "view_column";
-              const rows = results
-                .filter((t) => group.some((item) => item.id === t.column))
-                .sort(sorted);
-              return (
-                <section
-                  className="column"
-                  key={c.id}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.currentTarget.classList.add("over");
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node))
-                      e.currentTarget.classList.remove("over");
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.currentTarget.classList.remove("over");
-                    const id = e.dataTransfer.getData("text/plain");
-                    const task = results.find((t) => t.id === id);
-                    if (!task || !has("taskEdit")) return;
-                    const target = group.find(
-                      (item) => item.space === task.space,
-                    );
-                    if (!target) {
-                      E("В проекте этой задачи нет такой колонки");
-                      return;
-                    }
-                    if (target.id !== task.column)
-                      run(async () => {
-                        await api(
-                          "tasks/" + id,
-                          { column: target.id, order: Date.now() },
-                          "PATCH",
-                        );
-                        await refresh();
-                      });
-                  }}
-                >
-                  <div className="row head">
-                    <SymbolIcon
-                      name={status}
-                      color={colors[[1, 0, 3, 2][i] ?? 1]}
-                    />
-                    <b>{c.name}</b>
-                    <Badge size="small" variant="default">
-                      {rows.length}
-                    </Badge>
-                    <div className="end" />
-                    {!mine && has("taskCreate") && (
-                      <Icon
-                        i={Plus}
-                        label={"Добавить в " + c.name}
-                        click={() => addTask(c.id)}
-                      />
-                    )}
-                    {!mine && (has("columnEdit") || has("columnDelete")) && (
-                      <Icon
-                        i={Ellipsis}
-                        label={"Настроить " + c.name}
-                        click={() => open("columns", c)}
-                      />
-                    )}
-                  </div>
-                  {rows.map(card)}
-                  {!mine && has("taskCreate") && (
+          <main className="boardMain">
+            <section className="row tools">
+              {mine ? (
+                <div className="row workspace personalTasks">
+                  <h1>Мои задачи</h1>
+                  <Select
+                    className="projectSelect"
+                    value={project}
+                    options={[
+                      { value: "", label: "Все проекты" },
+                      ...spaces.map((x) => ({ value: x.id, label: x.name })),
+                    ]}
+                    onChange={(v) => {
+                      setProject(v);
+                      F({});
+                    }}
+                  />
+                </div>
+              ) : (
+                <h1 className="boardTitle" title={file?.name}>
+                  {file?.name}
+                </h1>
+              )}
+              {s.id && (
+                <>
+                  <Search
+                    placeholder="Поиск по задачам, тегам, людям"
+                    value={q}
+                    onChange={Q}
+                  />
+                  <Button icon="filter_list" onClick={() => open("filters")}>
+                    Фильтры {count || ""}
+                  </Button>
+                  <ButtonGroup>
                     <Button
-                      variant="ghost"
-                      icon="add"
-                      className="add"
-                      onClick={() => addTask(c.id)}
+                      selected={!table}
+                      icon="view_kanban"
+                      title="Канбан"
+                      ariaLabel="Канбан"
+                      onClick={() => setTable(false)}
+                    />
+                    <Button
+                      selected={table}
+                      icon="table_rows"
+                      title="Таблица"
+                      ariaLabel="Таблица"
+                      onClick={() => setTable(true)}
+                    />
+                  </ButtonGroup>
+                  {!mine && has("columnCreate") && (
+                    <Button
+                      icon="add_column_right"
+                      onClick={() => open("columns", { board: file?.id })}
                     >
-                      Добавить задачу
+                      Колонка
                     </Button>
                   )}
-                </section>
-              );
-            })}
-          </div>
+                  {!mine && cols.length > 0 && has("taskCreate") && (
+                    <Button
+                      variant="primary"
+                      icon="add"
+                      onClick={() => addTask(cols[0].id)}
+                    >
+                      Новая задача
+                    </Button>
+                  )}
+                </>
+              )}
+            </section>
+            {!s.id && (
+              <p>
+                {has("spaceCreate") && has("view") ? (
+                  <Button icon="add" onClick={() => open("spaces")}>
+                    Создать пространство
+                  </Button>
+                ) : (
+                  "Обратитесь к администратору за доступом к доске."
+                )}
+              </p>
+            )}
+            {!k && err}
+            {(q || count > 0 || mine) && (
+              <div className="row resultline">
+                Найдено задач · {results.length}
+                {(q || count > 0) && (
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    icon="close"
+                    onClick={() => {
+                      Q("");
+                      F({});
+                    }}
+                  >
+                    Сбросить
+                  </Button>
+                )}
+              </div>
+            )}
+            {table ? (
+              <div className="tablePane">
+                {results.length ? (
+                  <Table
+                    selectable
+                    onSelectRow={(row) => open("tasks", row)}
+                    rows={results.map((t) => ({
+                      ...t,
+                      projectName: projects.get(t.space) || "",
+                      boardName: boardById.get(t.board)?.name || "",
+                      status: statuses.get(t.column)?.name || "",
+                    }))}
+                    columns={[
+                      {
+                        key: "title",
+                        header: "Задача",
+                        sortable: true,
+                        render: (_, t) => <strong>{t.title}</strong>,
+                      },
+                      ...(mine
+                        ? [
+                            {
+                              key: "projectName" as const,
+                              header: "Проект",
+                              sortable: true,
+                            },
+                            {
+                              key: "boardName" as const,
+                              header: "Доска",
+                              sortable: true,
+                            },
+                          ]
+                        : []),
+                      { key: "status", header: "Колонка", sortable: true },
+                      {
+                        key: "tags",
+                        header: "Теги",
+                        render: (_, t) => (
+                          <div className="row tags">
+                            {data!.tags
+                              .filter((x) => t.tags.includes(x.id))
+                              .map(tag)}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: "assignees",
+                        header: "Исполнители",
+                        render: (_, t) =>
+                          t.assignees.map((x) => user(x).login).join(", ") ||
+                          "—",
+                      },
+                      {
+                        key: "due",
+                        header: "Срок",
+                        sortable: true,
+                        render: (_, t) => (t.due ? date(t.due) : "—"),
+                      },
+                    ]}
+                  />
+                ) : (
+                  <Placeholder
+                    icon="task_alt"
+                    title={
+                      q || count ? "По запросу ничего не найдено" : "Задач нет"
+                    }
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="board">
+                {!groups.size && mine && (
+                  <Placeholder icon="task_alt" title="Задач нет" />
+                )}
+                {[...groups.values()].map((group, i) => {
+                  const c = group[0];
+                  const status =
+                    [
+                      "radio_button_unchecked",
+                      "pending",
+                      "rate_review",
+                      "check_circle",
+                    ][i] || "view_column";
+                  const rows = results
+                    .filter((t) => group.some((item) => item.id === t.column))
+                    .sort(sorted);
+                  return (
+                    <section
+                      className="column"
+                      key={c.id}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.classList.add("over");
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node))
+                          e.currentTarget.classList.remove("over");
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.classList.remove("over");
+                        const id = e.dataTransfer.getData("text/plain");
+                        const task = results.find((t) => t.id === id);
+                        if (
+                          !task ||
+                          !canAt(current, "taskEdit", boardById.get(task.board))
+                        )
+                          return;
+                        const target = group.find(
+                          (item) => item.board === task.board,
+                        );
+                        if (!target) {
+                          E("На доске этой задачи нет такой колонки");
+                          return;
+                        }
+                        if (target.id !== task.column)
+                          run(async () => {
+                            await api(
+                              "tasks/" + id,
+                              { column: target.id, order: Date.now() },
+                              "PATCH",
+                            );
+                            await refresh();
+                          });
+                      }}
+                    >
+                      <div className="row head">
+                        <SymbolIcon
+                          name={status}
+                          color={colors[[1, 0, 3, 2][i] ?? 1]}
+                        />
+                        <b>{c.name}</b>
+                        <Badge size="small" variant="default">
+                          {rows.length}
+                        </Badge>
+                        <div className="end" />
+                        {!mine && has("taskCreate") && (
+                          <Icon
+                            i={Plus}
+                            label={"Добавить в " + c.name}
+                            click={() => addTask(c.id)}
+                          />
+                        )}
+                        {!mine &&
+                          (has("columnEdit") || has("columnDelete")) && (
+                            <Icon
+                              i={Ellipsis}
+                              label={"Настроить " + c.name}
+                              click={() => open("columns", c)}
+                            />
+                          )}
+                      </div>
+                      {rows.map(card)}
+                      {!mine && has("taskCreate") && (
+                        <Button
+                          variant="ghost"
+                          icon="add"
+                          className="add"
+                          onClick={() => addTask(c.id)}
+                        >
+                          Добавить задачу
+                        </Button>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </main>
         )}
-      </main>
+      </Workspace>
       <Modal
         className={
           k === "tasks" ? "taskModal" : k === "team" ? "teamModal" : ""
@@ -954,6 +1035,7 @@ function App() {
                 save({
                   ...b,
                   space: s.id,
+                  board: k === "columns" ? file?.id : undefined,
                   color: Number(b.color),
                   done: !!b.done,
                 }),
@@ -986,6 +1068,7 @@ function App() {
                     save({
                       ...b,
                       space: activeSpace,
+                      board: activeBoard?.id,
                       tags: fd.getAll("tags"),
                       newTags: fd.getAll("newTags"),
                       assignees: fd.getAll("assignees"),
@@ -1027,7 +1110,9 @@ function App() {
                     options={users
                       .filter(
                         (u) =>
-                          (!u.disabled && u.memberOf?.includes(activeSpace)) ||
+                          (!u.disabled &&
+                            activeBoard &&
+                            u.boardIds?.includes(activeBoard.id)) ||
                           r.assignees?.includes(u.id),
                       )
                       .map((u) => ({ value: u.id, label: u.login }))}
@@ -1069,7 +1154,8 @@ function App() {
                         meta={new Date(x.created).toLocaleString("ru")}
                         actions={
                           has("comments") &&
-                          (current.admin || me.id === x.author) && (
+                          (activeBoard?.role === "owner" ||
+                            me.id === x.author) && (
                             <Icon
                               i={Trash2}
                               label="Удалить комментарий"
@@ -1272,6 +1358,7 @@ function App() {
               onSubmit={submit((b, fd) =>
                 save({
                   login: b.login,
+                  ...(current.admin ? { admin: fd.has("admin") } : {}),
                   permissions: fd.getAll("permissions"),
                   access: fd.getAll("access").includes("*")
                     ? "*"
@@ -1281,30 +1368,19 @@ function App() {
             >
               <label>
                 Логин
-                <Input required name="login" autoFocus defaultValue={r.login} />
+                <Input
+                  required
+                  maxLength={60}
+                  name="login"
+                  autoFocus
+                  defaultValue={r.login}
+                />
               </label>
-              <MultiSearch
-                field="access"
-                initial={
-                  r.access === "*" || (r.id && r.access === undefined)
-                    ? ["*"]
-                    : (r.access?.filter((id) =>
-                        spaces.some((x) => x.id === id),
-                      ) ?? (s.id ? [s.id] : []))
-                }
-                options={spaces.map((x) => ({ value: x.id, label: x.name }))}
+              <AccountPermissions
+                account={r}
+                spaces={spaces}
+                current={current}
               />
-              <div className="permissions">
-                {(Object.keys(flags) as Flag[]).filter(has).map((flag) => (
-                  <Checkbox
-                    key={flag}
-                    label={flags[flag]}
-                    name="permissions"
-                    value={flag}
-                    defaultChecked={(r.permissions || defaults).includes(flag)}
-                  />
-                ))}
-              </div>
               <Primary>{r.id ? "Сохранить права" : "Создать аккаунт"}</Primary>
             </form>
           )}
@@ -1372,22 +1448,117 @@ function App() {
             </>
           )}
           {k === "profile" && (
-            <Button
-              onClick={() =>
-                run(async () => {
-                  await api("logout", {});
-                  if (me.demo) sessionStorage.demoExit = "1";
-                  location.reload();
-                })
-              }
-            >
-              <SymbolIcon name="logout" />
-              Выйти
-            </Button>
+            <>
+              {personal.map((item) => (
+                <Button
+                  key={item.id}
+                  icon={item.icon}
+                  onClick={() => open(item.id)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+              <Button
+                onClick={() =>
+                  run(async () => {
+                    await api("logout", {});
+                    if (me.demo) sessionStorage.demoExit = "1";
+                    location.reload();
+                  })
+                }
+              >
+                <SymbolIcon name="logout" />
+                Выйти
+              </Button>
+            </>
           )}
         </div>
       </Modal>
     </div>
+  );
+}
+const siteFlags: Flag[] = [
+  "view",
+  "spaceCreate",
+  "userCreate",
+  "keys",
+  "logs",
+  "undo",
+];
+function AccountPermissions({
+  account,
+  spaces,
+  current,
+}: {
+  account: Draft;
+  spaces: Board["spaces"];
+  current: User;
+}) {
+  const [admin, setAdmin] = state(!!account.admin);
+  const available = spaces.filter(
+    (s) => current.admin || s.owner === current.id,
+  );
+  const selection =
+    account.access === "*" || (account.id && account.access === undefined)
+      ? ["*"]
+      : account.access?.filter((id) => available.some((s) => s.id === id)) ||
+        [];
+  const group = (site: boolean) => (
+    <div className="permissions">
+      {(Object.keys(flags) as Flag[])
+        .filter((f) => siteFlags.includes(f) === site && can(current, f))
+        .map((flag) => (
+          <Checkbox
+            key={flag}
+            label={flag === "view" ? "Доступ к платформе" : flags[flag]}
+            name="permissions"
+            value={flag}
+            defaultChecked={(account.permissions || defaults).includes(flag)}
+          />
+        ))}
+    </div>
+  );
+  return (
+    <>
+      {current.admin && (
+        <Checkbox
+          name="admin"
+          label="Администратор платформы"
+          checked={admin}
+          onChange={setAdmin}
+        />
+      )}
+      {admin && (
+        <p className="accessNote">
+          Полный доступ ко всем пространствам, файлам и настройкам платформы.
+        </p>
+      )}
+      <div hidden={admin}>
+        <section className="accessGroup">
+          <h3>Права на сайте</h3>
+          {group(true)}
+        </section>
+        <section className="accessGroup">
+          <MultiSearch
+            field="access"
+            initial={selection}
+            create={!!current.admin}
+            options={available.map((x) => ({ value: x.id, label: x.name }))}
+          />
+          <p className="accessNote">
+            Можно оставить поле пустым. Владелец сможет пригласить пользователя
+            в пространство или к отдельному файлу.
+          </p>
+          <details>
+            <summary>Базовые права в выбранных пространствах</summary>
+            <p className="accessNote">
+              Роли, заданные владельцем пространства или файла, имеют приоритет.
+            </p>
+            {group(false)}
+          </details>
+        </section>
+      </div>
+    </>
   );
 }
 function Brand() {

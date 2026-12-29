@@ -1,4 +1,35 @@
 import type { Access } from "./permissions.ts";
+export type Role = "none" | "view" | "comment" | "edit" | "owner";
+export type Scope = { role: Role; legacy?: boolean };
+export type Space = Named & Scope & { owner: string };
+export type WorkspaceFile = Space & {
+  space: string;
+  parent: string;
+  created: string;
+  updated: string;
+  type: "doc" | "board" | "folder";
+};
+export type AccessMember = Scope & {
+  id: string;
+  login: string;
+  admin: boolean;
+  override: Role | null;
+};
+export type ChatMessage = {
+  id: string;
+  author: string;
+  created: string;
+  text: string;
+  space: string;
+};
+export type Notice = {
+  id: string;
+  text: string;
+  space: string;
+  file: string;
+  created: string;
+  read: boolean;
+};
 export type Entity = Access & {
   id: string;
   kind: string;
@@ -8,6 +39,12 @@ export type Entity = Access & {
   disabled: boolean;
   mustChange: boolean;
   space: string;
+  board: string;
+  file: string;
+  read: boolean;
+  type: WorkspaceFile["type"];
+  parent: string;
+  updated: string;
   order: number;
   done: boolean;
   color: number;
@@ -27,13 +64,14 @@ export type User = Pick<
   Entity,
   "id" | "login" | "admin" | "disabled" | "mustChange"
 > &
-  Access & { demo?: boolean; memberOf?: string[] };
+  Access & { demo?: boolean; memberOf?: string[]; boardIds?: string[] };
 export type Task = Pick<
   Entity,
   | "id"
   | "title"
   | "description"
   | "space"
+  | "board"
   | "column"
   | "order"
   | "due"
@@ -46,13 +84,15 @@ export type Board = {
   users: User[];
   tasks: Task[];
   tags: Tag[];
-  columns: (Named & Pick<Entity, "space" | "order" | "done">)[];
-  spaces: Named[];
+  columns: (Named & Pick<Entity, "space" | "board" | "order" | "done">)[];
+  spaces: Space[];
+  files: WorkspaceFile[];
   keys: Named[];
   comments: Pick<Entity, "id" | "task" | "author" | "created" | "text">[];
 };
 export type Draft = Partial<Entity> & { temporary?: string; token?: string };
 export type Stored = Partial<Entity> & {
+  grants?: Record<string, Role>;
   id: string;
   password?: string;
   secret?: string;

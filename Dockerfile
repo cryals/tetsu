@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-COPY index.html *.tsx *.ts tsconfig.json style.css ./
+COPY index.html *.tsx *.ts tsconfig.json *.css ./
 COPY kit ./kit
 COPY docs/assets ./docs/assets
 

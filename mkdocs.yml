@@ -45,10 +45,12 @@ markdown_extensions:
 nav:
   - Начало работы: index.md
   - Установка: deployment.md
-  - Доски и задачи: guide.md
+  - Работа в пространстве: guide.md
   - HTTP API:
       - api/index.md
       - Вход и ключи: api/auth.md
+      - Файлы, доступ и чат: api/workspace.md
+      - Документы Markdown: api/documents.md
       - Доски и теги: api/board.md
       - Задачи и комментарии: api/tasks.md
       - Аккаунты и права: api/users.md

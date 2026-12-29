@@ -1,4 +1,5 @@
-import { can, allowed, flagFor } from "./permissions.ts";
+import { can } from "./permissions.ts";
+import { canChange, rights, boardId } from "./workspaceApi.ts";
 import type { Request, Express } from "express";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -13,6 +14,9 @@ const labels: Record<string, string> = {
   columns: "Колонка",
   tags: "Тег",
   comments: "Комментарий",
+  files: "Файл",
+  chat: "Чат",
+  documents: "Документ",
 };
 function safe(row?: Stored) {
   if (!row || row.deleted) return null;
@@ -60,7 +64,7 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
           data.get(item?.task || "")?.space ||
           (category === "click" &&
           typeof req.body.space === "string" &&
-          allowed(u, req.body.space)
+          rights(data, u, data.get(req.body.space)).role !== "none"
             ? req.body.space
             : undefined);
     const e: Entry = {
@@ -136,51 +140,79 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
         return res.status(403).json({ error: "Нет доступа к журналу" });
       next();
     });
+    // Never reveal historical bodies or title strings from a revoked file.
+    function readable(u: Request["user"], entry: Entry) {
+      if (u.admin) return true;
+      const scope = rights(data, u, data.get(entry.space!));
+      if (scope.role === "none") return false;
+      if (scope.role === "owner") return true;
+      if (!entry.changes.length) return false;
+      return entry.changes.every((c) => {
+        const row = c.after || c.before;
+        if (!row || row.grants || c.before?.grants) return false;
+        if (row.kind === "chat" || row.kind === "tags") return true;
+        if (row.kind === "notices") return row.owner === u.id;
+        const id =
+          row.kind === "files" ? row.id : row.file || boardId(data, row);
+        return !!id && rights(data, u, data.get(id)).role !== "none";
+      });
+    }
     app.get("/api/audit", (req, res) => {
       const { q = "", category = "", offset = 0 } = req.query;
-      res.json(
-        history(
-          "",
-          String(q).slice(0, 150),
-          String(category),
-          Math.max(0, Number(offset) | 0),
-          !req.user.admin && Array.isArray(req.user.access)
-            ? req.user.access
-            : null,
-        ),
+      const spaces = req.user.admin
+        ? null
+        : [...data.values()]
+            .filter(
+              (x) =>
+                x.kind === "spaces" &&
+                rights(data, req.user, x).role !== "none",
+            )
+            .map((x) => x.id);
+      const page = history(
+        "",
+        String(q).slice(0, 150),
+        String(category),
+        Math.max(0, Number(offset) | 0),
+        spaces,
+        req.user.admin ? undefined : (e) => readable(req.user, e),
       );
+      res.json(page);
     });
     app.post("/api/audit/:id/undo", (req, res) => {
       const entry: Entry | null = history(req.params.id);
       if (
+        !entry ||
         !can(req.user, "undo") ||
+        !readable(req.user, entry) ||
         (!req.user.admin &&
-          (!allowed(req.user, entry?.space) ||
-            entry?.changes.some(
-              (c) =>
-                !can(
-                  req.user,
-                  flagFor(
-                    (c.before || c.after)!.kind!,
-                    !c.before ? "DELETE" : !c.after ? "POST" : "PATCH",
-                  ),
-                ),
-            )))
+          rights(data, req.user, data.get(entry.space!)).role !== "owner" &&
+          entry.changes.some((c) => {
+            const row = c.before || c.after;
+            return (
+              !row ||
+              !["tasks", "columns", "tags", "comments"].includes(row.kind!) ||
+              !canChange(
+                data,
+                req.user,
+                row,
+                !c.before ? "DELETE" : !c.after ? "POST" : "PATCH",
+              )
+            );
+          }))
       )
         return res.status(403).json({ error: "Нет права на откат" });
       if (!entry?.reversible)
         return res.status(400).json({ error: "Действие нельзя отменить" });
       const conflict = () =>
-        res
-          .status(409)
-          .json({
-            error: "Состояние изменилось. Сначала отмените связанные действия.",
-          });
+        res.status(409).json({
+          error: "Состояние изменилось. Сначала отмените связанные действия.",
+        });
       const next = new Map(data);
       const rows: Stored[] = [];
       for (const c of entry.changes) {
-        if (!isDeepStrictEqual(safe(data.get(c.id)), c.after))
-          return conflict();
+        const current = safe(data.get(c.id));
+        if (current?.kind === "notices" && c.after) current.read = c.after.read;
+        if (!isDeepStrictEqual(current, c.after)) return conflict();
         if (c.before) next.set(c.id, c.before);
         else next.delete(c.id);
         rows.push(c.before || { id: c.id, deleted: true });
@@ -195,21 +227,41 @@ export function audit(store: Awaited<ReturnType<typeof openStore>>) {
           if (tagNames.has(key)) return conflict();
           tagNames.add(key);
         }
-        if (x.kind === "columns" && x.space) hasColumn.add(x.space);
+        if (x.kind === "files" && x.parent) {
+          const seen = new Set<string>([x.id]);
+          for (let parent = x.parent; parent;) {
+            const f = next.get(parent);
+            if (seen.has(parent) || f?.type !== "folder" || f.space !== x.space)
+              return conflict();
+            seen.add(parent);
+            parent = f.parent || "";
+          }
+        }
+        if (x.file && next.get(x.file)?.space !== x.space) return conflict();
+        if (x.kind === "columns") {
+          const board = next.get(x.board!);
+          if (board?.type !== "board" || board.space !== x.space)
+            return conflict();
+          hasColumn.add(board.id);
+        }
         if (x.kind === "comments" && next.get(x.task!)?.kind !== "tasks")
           return conflict();
         if (
           x.kind === "tasks" &&
           (next.get(x.column!)?.space !== x.space ||
+            next.get(x.column!)?.board !== x.board ||
             x.tags!.some((id) => next.get(id)?.space !== x.space))
         )
           return conflict();
       }
       for (const x of next.values())
-        if (x.kind === "spaces") {
-          spaces++;
-          if (!hasColumn.has(x.id)) return conflict();
-        }
+        if (x.kind === "spaces") spaces++;
+        else if (
+          x.kind === "files" &&
+          x.type === "board" &&
+          !hasColumn.has(x.id)
+        )
+          return conflict();
       if (!spaces) return conflict();
       res.json(record(req, "Откат", rows, entry.id, "change"));
     });

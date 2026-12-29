@@ -1,0 +1,1056 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Board, User, Space, WorkspaceFile, Notice } from "./models";
+import { can, canAt } from "./permissions";
+import { Button } from "./kit/components/button";
+import { Icon } from "./kit/components/icons";
+import { Input } from "./kit/components/forms";
+import { Modal } from "./kit/components/overlays";
+import {
+  AccessPanel,
+  Chat,
+  Notifications,
+  roles,
+  type Api,
+} from "./WorkspacePanels";
+import wordmark from "./docs/assets/tetsu-texted.svg";
+import "./workspace.css";
+
+interface Props {
+  data: Board;
+  me: User;
+  space?: Space;
+  file?: WorkspaceFile;
+  mine: boolean;
+  navigate: (spaceId: string, fileId: string, mine?: boolean) => void;
+  open: (kind: string, row?: any) => void;
+  api: Api;
+  refresh: () => Promise<unknown>;
+  children: React.ReactNode;
+}
+type Kind = WorkspaceFile["type"];
+type Command = {
+  icon: string;
+  label: string;
+  run: () => void;
+  danger?: boolean;
+};
+type Menu = { x: number; y: number; items: Command[] };
+type FileAction =
+  | { action: "create"; type: Kind; parent: string }
+  | { action: "rename" | "delete" | "move"; file: WorkspaceFile };
+const icons = { board: "view_kanban", doc: "description", folder: "folder" };
+const labels = {
+  board: "Новая доска",
+  doc: "Новый документ",
+  folder: "Новая папка",
+};
+const orderings = [
+  "По имени от А до Я",
+  "По имени от Я до А",
+  "Сначала изменённые",
+  "Сначала созданные",
+];
+const mime = "application/x-tetsu-file";
+const editable = (s?: Space) => s?.role === "owner" || s?.role === "edit";
+const first = (files: WorkspaceFile[], sid: string) =>
+  files.find((f) => f.space === sid && f.type !== "folder")?.id || "";
+function getIds(key: string): string[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(ids)) return ids.filter((id) => typeof id === "string");
+  } catch {}
+  return [];
+}
+function Tool({
+  icon,
+  label,
+  click,
+  selected,
+}: {
+  icon: string;
+  label: string;
+  click: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  selected?: boolean;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="small"
+      selected={selected}
+      icon={icon}
+      ariaLabel={label}
+      onClick={click}
+    />
+  );
+}
+function Popup({ menu, close }: { menu: Menu; close: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    el.style.left =
+      Math.max(6, Math.min(menu.x, innerWidth - el.offsetWidth - 6)) + "px";
+    el.style.top =
+      Math.max(6, Math.min(menu.y, innerHeight - el.offsetHeight - 6)) + "px";
+    el.querySelector("button")?.focus({ preventScroll: true });
+  }, [menu]);
+  useEffect(() => {
+    const outside = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", close);
+    };
+  }, [close]);
+  return (
+    <div
+      className="ws-menu"
+      ref={ref}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const nodes = Array.from(e.currentTarget.querySelectorAll("button"));
+          const index = nodes.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          nodes
+            .at((index + (e.key === "ArrowDown" ? 1 : -1)) % nodes.length)
+            ?.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+          close();
+      }}
+    >
+      {menu.items.map((item) => (
+        <Button
+          variant="ghost"
+          key={item.label}
+          icon={item.icon}
+          className={item.danger ? "ws-danger" : ""}
+          onClick={() => {
+            close();
+            item.run();
+          }}
+        >
+          {item.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+function parents(f: WorkspaceFile, files: WorkspaceFile[]) {
+  const path: WorkspaceFile[] = [];
+  let p = files.find((t) => t.id === f.parent);
+  while (p && !path.includes(p)) {
+    path.unshift(p);
+    const id = p.parent;
+    p = files.find((t) => t.id === id);
+  }
+  return path;
+}
+function FileModal({
+  draft,
+  space,
+  files,
+  close,
+  submit,
+  error,
+  busy,
+}: {
+  draft: FileAction;
+  space: Space;
+  files: WorkspaceFile[];
+  close: () => void;
+  submit: (name: string, parent: string) => void;
+  error: string;
+  busy: boolean;
+}) {
+  const f = draft.action === "create" ? null : draft.file;
+  const [name, change] = useState(f?.name || "");
+  const [parent, move] = useState(
+    draft.action === "create" ? draft.parent : draft.file.parent,
+  );
+  const title =
+    draft.action === "create"
+      ? labels[draft.type]
+      : { rename: "Переименовать", delete: "Удалить", move: "Переместить" }[
+          draft.action
+        ] +
+        " · " +
+        draft.file.name;
+  const destination = files.find((x) => x.id === parent);
+  const folders = files.filter(
+    (d) =>
+      d.type === "folder" &&
+      editable(d) &&
+      d.id !== f?.id &&
+      !parents(d, files).some((p) => p.id === f?.id),
+  );
+  return (
+    <Modal open onClose={close} title={title} className="ws-modal">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit(name.trim(), parent);
+        }}
+      >
+        {draft.action === "delete" ? (
+          <p>
+            {f?.type === "board"
+              ? "Доска будет удалена вместе с карточками и обсуждениями."
+              : f?.type === "folder"
+                ? "Будет удалена пустая папка."
+                : "Документ будет удалён вместе с комментариями."}
+          </p>
+        ) : draft.action === "move" ? (
+          <>
+            <p>Права доступа могут измениться при переносе в другую папку.</p>
+            <div className="ws-members">
+              {[
+                ...(editable(space) ? [{ id: "", name: space.name }] : []),
+                ...folders.map((d) => ({
+                  id: d.id,
+                  name: [...parents(d, files), d]
+                    .map((x) => x.name)
+                    .join(" / "),
+                })),
+              ].map((d) => (
+                <button
+                  type="button"
+                  className="ws-member"
+                  key={d.id}
+                  aria-pressed={d.id === parent}
+                  onClick={() => move(d.id)}
+                >
+                  <Icon name={d.id ? "folder" : "layers"} />
+                  <span className="ws-label">{d.name}</span>
+                  {d.id === parent && <Icon name="check" />}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            {draft.action === "create" && (
+              <div className="ws-line">
+                <Icon name={destination ? "folder" : "layers"} />
+                <span className="ws-label">
+                  {destination?.name ?? space.name}
+                </span>
+              </div>
+            )}
+            <label>
+              Название
+              <Input
+                required
+                autoFocus
+                value={name}
+                onChange={change}
+                maxLength={100}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="ws-line ws-end">
+          <Button variant="ghost" onClick={close}>
+            Отмена
+          </Button>
+          <Button
+            loading={busy}
+            variant={draft.action === "delete" ? "danger" : "primary"}
+            type="submit"
+            disabled={
+              draft.action === "move"
+                ? parent === f?.parent
+                : draft.action !== "delete" && !name.trim()
+            }
+          >
+            {
+              {
+                create: "Создать",
+                rename: "Сохранить",
+                move: "Переместить",
+                delete: "Удалить",
+              }[draft.action]
+            }
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export default function Workspace({
+  data,
+  me,
+  space,
+  file,
+  mine,
+  navigate,
+  open,
+  api,
+  refresh,
+  children,
+}: Props) {
+  const sid = space?.id ?? "";
+  const active = mine ? "mine" : file?.id || "";
+  const tabsKey = "tetsu:tabs:" + me.id;
+  const collapsedKey = "tetsu:folders:" + me.id;
+  const [tabIds, setTabs] = useState(() => getIds(tabsKey));
+  const [folded, setFolded] = useState(() => getIds(collapsedKey));
+  const [hidden, hide] = useState(localStorage.explorerClosed === "1");
+  const [mobile, drawer] = useState(false);
+  const [search, showSearch] = useState(false);
+  const [query, filter] = useState("");
+  const [sort, setSort] = useState(Number(localStorage.fileSort) || 0);
+  const [menu, popup] = useState<Menu>();
+  const [sharing, share] = useState<Space | WorkspaceFile>();
+  const [draft, dialog] = useState<FileAction>();
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const [message, tell] = useState("");
+  const [dropping, drag] = useState<string>();
+  const tabBar = useRef<HTMLDivElement>(null);
+  const explorer = useRef<HTMLElement>(null);
+
+  const files = data.files
+    .filter((f) => f.space === sid)
+    .sort((a, b) => {
+      if (a.type === "folder" && b.type !== "folder") return -1;
+      if (a.type !== "folder" && b.type === "folder") return 1;
+      if (sort >= 2) {
+        const field = sort === 2 ? "updated" : "created";
+        return b[field].localeCompare(a[field]);
+      }
+      return (
+        (sort === 1 ? -1 : 1) *
+        a.name.localeCompare(b.name, "ru", { numeric: true })
+      );
+    });
+  const openIds = tabIds.filter(
+    (id) =>
+      id === "mine" ||
+      data.files.some((f) => f.id === id && f.type !== "folder"),
+  );
+  if (active && !openIds.includes(active)) openIds.push(active);
+  const parentsOfFile = file ? parents(file, files) : [];
+  const canCreate = editable(space);
+  const createSpace = can(me, "view") && can(me, "spaceCreate");
+  const folders = files.filter((f) => f.type === "folder");
+  const contents = new Map<string, WorkspaceFile[]>();
+  for (const f of files) {
+    if (!contents.has(f.parent)) contents.set(f.parent, []);
+    contents.get(f.parent)!.push(f);
+  }
+  const canMove = (f: WorkspaceFile) =>
+    f.role === "owner" &&
+    f.space === sid &&
+    ((!!f.parent && canCreate) ||
+      folders.some(
+        (d) =>
+          editable(d) &&
+          d.id !== f.parent &&
+          d.id !== f.id &&
+          (f.type !== "folder" || !parents(d, files).includes(f)),
+      ));
+  useEffect(() => {
+    if (tabIds.join() !== openIds.join()) setTabs(openIds);
+    localStorage.setItem(tabsKey, JSON.stringify(openIds));
+  }, [tabsKey, tabIds, data.files, active]);
+  useEffect(() => {
+    localStorage.setItem(collapsedKey, JSON.stringify(folded));
+  }, [folded, collapsedKey]);
+  useEffect(() => {
+    setFolded((current) =>
+      current.filter((id) => !parentsOfFile.some((f) => f.id === id)),
+    );
+    tabBar.current
+      ?.querySelector("[aria-current]")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    drawer(false);
+    popup(undefined);
+  }, [active, sid, file?.parent]);
+  useEffect(() => {
+    explorer.current?.querySelector(".ws-tree [aria-current]")?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [active, sid, mobile, hidden, folded]);
+  useEffect(() => {
+    filter("");
+    showSearch(false);
+  }, [sid]);
+  function findFile() {
+    hide(false);
+    drawer(matchMedia("(max-width: 900px)").matches);
+    showSearch(true);
+    requestAnimationFrame(() =>
+      explorer.current?.querySelector("input")?.focus(),
+    );
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !draft && !sharing && !menu) drawer(false);
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        !document.querySelector('[role="dialog"]')
+      ) {
+        e.preventDefault();
+        findFile();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [draft, sharing, menu]);
+  useEffect(() => {
+    if (message) {
+      const id = setTimeout(() => tell(""), 3500);
+      return () => clearTimeout(id);
+    }
+  }, [message]);
+  function go(id: string) {
+    const destination = data.files.find((f) => f.id === id);
+    drawer(false);
+    navigate(destination?.space ?? sid, destination?.id || "", id === "mine");
+  }
+  function closeTab(id: string) {
+    const ids = openIds.filter((x) => x !== id);
+    setTabs(ids);
+    if (id === active) go(ids[Math.max(0, openIds.indexOf(id) - 1)] || "");
+  }
+  function visit(n: Notice) {
+    const f = data.files.find((f) => f.id === n.file);
+    if (f) {
+      if (f.type === "folder") {
+        setFolded((current) => current.filter((id) => id !== f.id));
+        navigate(f.space, "");
+      } else go(f.id);
+    } else if (data.spaces.some((s) => s.id === n.space))
+      navigate(n.space, first(data.files, n.space));
+    else tell("Пространство больше недоступно");
+  }
+  function legacy(kind: string, row?: Space) {
+    drawer(false);
+    open(kind, row);
+  }
+  function menuAt(e: React.MouseEvent, items: Command[]) {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rightClick = e.type === "contextmenu";
+    popup({
+      x: rightClick ? e.clientX : rect.left,
+      y: rightClick ? e.clientY : rect.bottom + 3,
+      items,
+    });
+  }
+  function manage(d: FileAction) {
+    fail("");
+    dialog(d);
+  }
+  function create(type: Kind, parent = "") {
+    manage({ action: "create", type, parent });
+  }
+  function creation(parent = ""): Command[] {
+    return (["doc", "board", "folder"] as const).map((type) => ({
+      label: labels[type],
+      icon: type === "folder" ? "create_new_folder" : icons[type],
+      run: () => create(type, parent),
+    }));
+  }
+  async function copy(f: WorkspaceFile) {
+    try {
+      await navigator.clipboard.writeText(
+        location.origin +
+          location.pathname +
+          "#file=" +
+          encodeURIComponent(f.id),
+      );
+      tell("Ссылка скопирована");
+    } catch {
+      tell("Не удалось скопировать ссылку");
+    }
+  }
+  function options(e: React.MouseEvent, f: WorkspaceFile) {
+    const items: Command[] = [];
+    if (f.type === "folder") {
+      items.push({
+        icon: "folder_open",
+        label: folded.includes(f.id) ? "Раскрыть" : "Свернуть",
+        run: () => toggle(f),
+      });
+      if (editable(f)) items.push(...creation(f.id));
+    } else {
+      if (active !== f.id)
+        items.push({
+          icon: icons[f.type],
+          label: "Открыть",
+          run: () => go(f.id),
+        });
+      items.push({
+        icon: "link",
+        label: "Копировать ссылку",
+        run: () => copy(f),
+      });
+    }
+    if (f.role === "owner")
+      items.push({
+        icon: "person_add",
+        label: "Пригласить и настроить доступ",
+        run: () => share(f),
+      });
+    if (editable(f))
+      items.push({
+        icon: "edit",
+        label: "Переименовать",
+        run: () => manage({ action: "rename", file: f }),
+      });
+    if (canMove(f))
+      items.push({
+        icon: "drive_file_move",
+        label: "Переместить",
+        run: () => manage({ action: "move", file: f }),
+      });
+    if (f.role === "owner")
+      items.push({
+        icon: "delete",
+        label: "Удалить",
+        danger: true,
+        run: () => manage({ action: "delete", file: f }),
+      });
+    menuAt(e, items);
+  }
+  function spaceMenu(e: React.MouseEvent) {
+    const items: Command[] = [
+      {
+        label: "Сменить пространство",
+        icon: "layers",
+        run: () => legacy("workspace"),
+      },
+    ];
+    if (space?.role === "owner")
+      items.push({
+        label: "Доступ к пространству",
+        icon: "group_add",
+        run: () => share(space),
+      });
+    if (
+      space &&
+      (canAt(me, "spaceEdit", space) || canAt(me, "spaceDelete", space))
+    )
+      items.push({
+        label: "Настройки пространства",
+        icon: "settings",
+        run: () => legacy("spaces", space),
+      });
+    if (createSpace)
+      items.push({
+        label: "Новое пространство",
+        icon: "add",
+        run: () => legacy("spaces"),
+      });
+    menuAt(e, items);
+  }
+  function sortMenu(e: React.MouseEvent) {
+    const items: Command[] = orderings.map((label, i) => ({
+      label,
+      icon: i === sort ? "check" : i < 2 ? "sort_by_alpha" : "schedule",
+      run: () => {
+        setSort(i);
+        localStorage.fileSort = i;
+      },
+    }));
+    if (folders.length)
+      items.push({
+        label: "Свернуть все папки",
+        icon: "unfold_less",
+        run: () =>
+          setFolded([
+            ...folded.filter((id) => !folders.some((f) => f.id === id)),
+            ...folders.map((f) => f.id),
+          ]),
+      });
+    menuAt(e, items);
+  }
+  async function submit(name: string, parent: string) {
+    if (!draft || busy) return;
+    working(true);
+    fail("");
+    try {
+      if (draft.action === "create") {
+        const created: WorkspaceFile = await api("files", {
+          name,
+          space: sid,
+          type: draft.type,
+          parent,
+        });
+        await refresh();
+        setFolded((ids) => ids.filter((id) => id !== parent));
+        filter("");
+        if (created.type !== "folder") {
+          navigate(sid, created.id);
+        }
+      } else {
+        const f = draft.file;
+        if (draft.action === "delete") {
+          await api("files/" + f.id, undefined, "DELETE");
+          if (openIds.includes(f.id)) closeTab(f.id);
+        } else {
+          await api(
+            "files/" + f.id,
+            draft.action === "move" ? { parent } : { name },
+            "PATCH",
+          );
+          if (draft.action === "move")
+            setFolded((ids) => ids.filter((id) => id !== parent));
+        }
+        await refresh();
+      }
+      dialog(undefined);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  function dropTarget(parent: string, enabled: boolean) {
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(mime)) return;
+        e.stopPropagation();
+        if (!enabled) {
+          drag(undefined);
+          return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        drag(parent);
+      },
+      onDrop: async (e: React.DragEvent) => {
+        if (!e.dataTransfer.types.includes(mime)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        drag(undefined);
+        if (!enabled) return;
+        const f = files.find((t) => t.id === e.dataTransfer.getData(mime));
+        const folder = folders.find((d) => d.id === parent);
+        if (
+          !f ||
+          parent === f.id ||
+          parent === f.parent ||
+          (folder && parents(folder, files).includes(f))
+        )
+          return;
+        try {
+          await api("files/" + f.id, { parent }, "PATCH");
+          setFolded((ids) => ids.filter((id) => id !== parent));
+          await refresh();
+        } catch (e) {
+          tell((e as Error).message);
+        }
+      },
+    };
+  }
+  function toggle(f: WorkspaceFile) {
+    if (f.type !== "folder") {
+      go(f.id);
+      return;
+    }
+    if (query) {
+      filter("");
+      setFolded((ids) =>
+        ids.filter(
+          (id) => id !== f.id && !parents(f, files).some((x) => x.id === id),
+        ),
+      );
+      return;
+    }
+    setFolded((ids) =>
+      ids.includes(f.id) ? ids.filter((id) => id !== f.id) : [...ids, f.id],
+    );
+  }
+  function renderFile(f: WorkspaceFile): React.ReactNode {
+    const folder = f.type === "folder";
+    const expanded = folder && !folded.includes(f.id);
+    return (
+      <li key={f.id}>
+        <div
+          className={
+            "ws-line ws-node ws-" +
+            f.type +
+            (active === f.id ? " is-current" : "") +
+            (dropping === f.id ? " ws-drop" : "")
+          }
+          onContextMenu={(e) => options(e, f)}
+          draggable={canMove(f)}
+          onDragStart={(e) => {
+            e.dataTransfer.setData(mime, f.id);
+            e.dataTransfer.effectAllowed = "move";
+          }}
+          onDragEnd={() => drag(undefined)}
+          {...dropTarget(f.id, folder && editable(f))}
+        >
+          <button
+            className="ws-name"
+            type="button"
+            title={f.name}
+            aria-expanded={folder ? expanded : undefined}
+            aria-current={active === f.id ? "page" : undefined}
+            onClick={() => toggle(f)}
+          >
+            {folder && (
+              <Icon
+                name={expanded ? "expand_more" : "chevron_right"}
+                size={14}
+              />
+            )}
+            <Icon name={expanded ? "folder_open" : icons[f.type]} size={17} />
+            <span className="ws-label">{f.name}</span>
+          </button>
+          <Tool
+            label={"Действия · " + f.name}
+            icon="more_horiz"
+            click={(e) => options(e, f)}
+          />
+        </div>
+        {expanded && !query && <ul>{contents.get(f.id)?.map(renderFile)}</ul>}
+      </li>
+    );
+  }
+  const list = files.filter((f) =>
+    query
+      ? f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+      : !f.parent,
+  );
+  const done = new Set(data.columns.filter((c) => c.done).map((c) => c.id));
+  const myCount = data.tasks.filter(
+    (t) => t.assignees.includes(me.id) && !done.has(t.column),
+  ).length;
+
+  return (
+    <div
+      className={
+        "ws-shell" + (hidden ? " ws-hidden" : "") + (mobile ? " ws-mobile" : "")
+      }
+    >
+      {mobile && <div className="ws-backdrop" onClick={() => drawer(false)} />}
+      <aside className="ws-side" ref={explorer} aria-label="Обозреватель">
+        <div className="ws-line ws-brand">
+          <img className="wordmark" src={wordmark} alt="tetsu" />
+          <Tool
+            icon="search"
+            label="Поиск файлов (Ctrl+K)"
+            selected={search}
+            click={() => {
+              showSearch(!search);
+              filter("");
+            }}
+          />
+          <Tool
+            icon="left_panel_close"
+            label="Скрыть панель"
+            click={() => {
+              if (matchMedia("(max-width: 900px)").matches) drawer(false);
+              else {
+                localStorage.explorerClosed = "1";
+                hide(true);
+              }
+            }}
+          />
+        </div>
+        <div className="ws-quick">
+          <button
+            type="button"
+            className={"ws-name" + (mine ? " is-current" : "")}
+            onClick={() => go("mine")}
+          >
+            <Icon name="task_alt" size={18} />
+            <span className="ws-label">Мои задачи</span>
+            {myCount > 0 && <span className="ws-count">{myCount}</span>}
+          </button>
+        </div>
+        <div className="ws-line ws-files-head">
+          <span className="ws-label">Файлы</span>
+          {canCreate && (
+            <>
+              <Tool
+                icon="note_add"
+                label={labels.doc}
+                click={() => create("doc")}
+              />
+              <Tool
+                icon="view_kanban"
+                label={labels.board}
+                click={() => create("board")}
+              />
+              <Tool
+                icon="create_new_folder"
+                label={labels.folder}
+                click={() => create("folder")}
+              />
+            </>
+          )}
+          <Tool icon="sort" label="Сортировка файлов" click={sortMenu} />
+        </div>
+        {search && (
+          <div className="ws-search">
+            <Input
+              autoFocus
+              icon="search"
+              value={query}
+              placeholder="Найти файл…"
+              onChange={filter}
+            />
+          </div>
+        )}
+        <div
+          className={"ws-tree" + (dropping === "" ? " ws-drop" : "")}
+          {...dropTarget("", canCreate)}
+          onContextMenu={(e) => {
+            if (canCreate && !e.defaultPrevented) menuAt(e, creation());
+          }}
+        >
+          <ul>{list.map(renderFile)}</ul>
+          {!list.length && (
+            <p>{query ? "Ничего не найдено" : "Нет доступных файлов"}</p>
+          )}
+        </div>
+        {space && space.role !== "none" && (
+          <Chat key={sid} space={space} users={data.users} api={api} me={me} />
+        )}
+        <div className="ws-line ws-space" onContextMenu={spaceMenu}>
+          <button
+            type="button"
+            className="ws-name"
+            title="Пространства"
+            onClick={() => legacy("workspace")}
+          >
+            <Icon name="layers" size={19} />
+            <span className="ws-label">{space?.name || "Пространства"}</span>
+            <Icon name="unfold_more" />
+          </button>
+          {space?.role === "owner" && (
+            <Tool
+              icon="group_add"
+              label="Доступ к пространству"
+              click={() => share(space)}
+            />
+          )}
+          <Tool icon="more_horiz" label="Меню пространства" click={spaceMenu} />
+        </div>
+        <div className="ws-line ws-account">
+          <button
+            type="button"
+            className="ws-name"
+            title="Аккаунт"
+            onClick={() => legacy("profile")}
+          >
+            <span className="ws-initial">
+              {me.login[0]?.toLocaleUpperCase()}
+            </span>
+            <span className="ws-label">{me.login}</span>
+          </button>
+          <Notifications api={api} visit={visit} />
+          <Tool
+            icon="settings"
+            label="Настройки аккаунта"
+            click={() => legacy("profile")}
+          />
+        </div>
+      </aside>
+      <div className="ws-body">
+        <div className="ws-line ws-tabs">
+          <Button
+            className="ws-reopen"
+            icon="left_panel_open"
+            variant="ghost"
+            ariaLabel="Открыть панель"
+            onClick={() => {
+              if (matchMedia("(max-width: 900px)").matches) drawer(true);
+              else {
+                localStorage.explorerClosed = "0";
+                hide(false);
+              }
+            }}
+          />
+          <div className="ws-tabs-scroll" ref={tabBar}>
+            {openIds.map((id) => {
+              const f = data.files.find((t) => t.id === id);
+              const name = f?.name ?? "Мои задачи";
+              const project = data.spaces.find((s) => s.id === f?.space);
+              return (
+                <div
+                  key={id}
+                  className={
+                    "ws-tab ws-line" + (id === active ? " is-active" : "")
+                  }
+                  onContextMenu={(e) => {
+                    if (f) options(e, f);
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) closeTab(id);
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="ws-name"
+                    aria-current={id === active ? "page" : undefined}
+                    title={project ? project.name + " / " + name : name}
+                    onClick={() => go(id)}
+                  >
+                    <Icon name={f ? icons[f.type] : "task_alt"} size={16} />
+                    <span className="ws-label">{name}</span>
+                  </button>
+                  <Tool
+                    icon="close"
+                    label={"Закрыть · " + name}
+                    click={() => closeTab(id)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          {canCreate && (
+            <Tool
+              icon="add"
+              label="Создать"
+              click={(e) => menuAt(e, creation())}
+            />
+          )}
+        </div>
+        <div className="ws-line ws-path">
+          <div className="ws-history">
+            <Tool
+              icon="arrow_back"
+              label="Назад"
+              click={() => history.back()}
+            />
+            <Tool
+              icon="arrow_forward"
+              label="Вперёд"
+              click={() => history.forward()}
+            />
+          </div>
+          <div className="ws-breadcrumb">
+            {mine ? (
+              <span>Мои задачи</span>
+            ) : (
+              <>
+                <button type="button" onClick={() => legacy("workspace")}>
+                  {space?.name || "Пространства"}
+                </button>
+                {parentsOfFile.map((p) => (
+                  <React.Fragment key={p.id}>
+                    <Icon name="chevron_right" size={14} />
+                    <span>{p.name}</span>
+                  </React.Fragment>
+                ))}
+                {file && (
+                  <>
+                    <Icon name="chevron_right" size={14} />
+                    <strong>{file.name}</strong>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          {file && !mine && (
+            <>
+              {file.role === "owner" ? (
+                <Button
+                  variant="ghost"
+                  size="small"
+                  className="ws-share"
+                  ariaLabel="Поделиться"
+                  icon="person_add"
+                  onClick={() => share(file)}
+                >
+                  Поделиться
+                </Button>
+              ) : (
+                <span className="ws-role">{roles[file.role]}</span>
+              )}
+              <Tool
+                icon="more_horiz"
+                label="Меню файла"
+                click={(e) => options(e, file)}
+              />
+            </>
+          )}
+        </div>
+        {file || mine ? (
+          children
+        ) : (
+          <div className="ws-empty">
+            <Icon name="folder_open" size={38} />
+            <h2>{space?.name || "Нет доступных пространств"}</h2>
+            {!space && !createSpace && (
+              <p>Попросите владельца пригласить вас.</p>
+            )}
+            {space && files.some((f) => f.type !== "folder") && (
+              <Button variant="ghost" icon="folder" onClick={findFile}>
+                Открыть файл
+              </Button>
+            )}
+            {canCreate &&
+              creation().map((item) => (
+                <Button
+                  key={item.label}
+                  variant="ghost"
+                  icon={item.icon}
+                  onClick={item.run}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            {!space && createSpace && (
+              <Button
+                variant="primary"
+                icon="add"
+                onClick={() => legacy("spaces")}
+              >
+                Новое пространство
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {menu && <Popup menu={menu} close={() => popup(undefined)} />}
+      {draft && space && (
+        <FileModal
+          draft={draft}
+          space={space}
+          files={files}
+          close={() => dialog(undefined)}
+          submit={submit}
+          busy={busy}
+          error={error}
+        />
+      )}
+      {sharing && (
+        <AccessPanel
+          target={sharing}
+          api={api}
+          refresh={refresh}
+          close={() => share(undefined)}
+        />
+      )}
+      {message && (
+        <div className="ws-toast" role="status">
+          {message}
+        </div>
+      )}
+    </div>
+  );
+}
