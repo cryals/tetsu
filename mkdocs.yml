@@ -1,8 +1,8 @@
 site_name: tetsu
 site_description: Канбан для команды. Установка, права, HTTP API и навыки для ИИ.
-site_url: https://cryals.github.io/tatsu/
-repo_url: https://github.com/cryals/tatsu
-repo_name: cryals/tatsu
+site_url: https://cryals.github.io/tetsu/
+repo_url: https://github.com/cryals/tetsu
+repo_name: cryals/tetsu
 copyright: © 2026 AL-S
 theme:
   name: material

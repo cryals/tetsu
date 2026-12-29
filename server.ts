@@ -602,7 +602,7 @@ app.get("/privacy", (_, res) => res.type("html").send(legalPage("privacy")));
 app.get("/terms", (_, res) => res.type("html").send(legalPage("terms")));
 app.use("/brand", express.static("docs/assets"));
 app.get("/api.md", (_, res) =>
-  res.redirect("https://cryals.github.io/tatsu/api/"),
+  res.redirect("https://cryals.github.io/tetsu/api/"),
 );
 app.use(express.static("dist"));
 app.use(

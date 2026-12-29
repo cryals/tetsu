@@ -1429,7 +1429,7 @@ function App() {
           )}
           {k === "api" && (
             <>
-              <a href="https://cryals.github.io/tatsu/api/" target="_blank">
+              <a href="https://cryals.github.io/tetsu/api/" target="_blank">
                 Документация API
               </a>
               {keys.map((t) => (
@@ -1600,7 +1600,7 @@ function Footer() {
         Пользовательское соглашение
       </a>
       <a
-        href="https://cryals.github.io/tatsu/api/"
+        href="https://cryals.github.io/tetsu/api/"
         target="_blank"
         rel="noopener"
       >

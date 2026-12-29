@@ -59,7 +59,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cryals/tatsu.git"
+    "url": "git+https://github.com/cryals/tetsu.git"
   },
   "overrides": {
     "katex": "$katex"
