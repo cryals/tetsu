@@ -348,6 +348,19 @@
 .ws-tab.is-active .ws-name .swk-icon {
   color: var(--swk-link-text);
 }
+.ws-tab.is-pinned {
+  min-width: 44px;
+  max-width: 44px;
+  width: 44px;
+  padding-inline: 0;
+  justify-content: center;
+}
+.ws-tab.is-pinned .ws-name {
+  flex: none;
+  width: 100%;
+  padding: 0;
+  justify-content: center;
+}
 .ws-tab[draggable="true"] .ws-name {
   cursor: grab;
 }

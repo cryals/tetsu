@@ -319,8 +319,10 @@ export default function Workspace({
   const sid = space?.id ?? "";
   const active = mine ? "mine" : file?.id || "";
   const tabsKey = "tetsu:tabs:" + me.id;
+  const pinnedKey = "tetsu:pinned-tabs:" + me.id;
   const collapsedKey = "tetsu:folders:" + me.id;
   const [tabIds, setTabs] = useState(() => getIds(tabsKey));
+  const [pinnedIds, setPinned] = useState(() => getIds(pinnedKey));
   const [folded, setFolded] = useState(() => getIds(collapsedKey));
   const [hidden, hide] = useState(localStorage.explorerClosed === "1");
   const [mobile, drawer] = useState(false);
@@ -383,6 +385,11 @@ export default function Workspace({
       data.files.some((f) => f.id === id && f.type !== "folder"),
   );
   if (active && !openIds.includes(active)) openIds.push(active);
+  const pinnedSet = new Set(pinnedIds.filter((id) => openIds.includes(id)));
+  const orderedTabs = [
+    ...openIds.filter((id) => pinnedSet.has(id)),
+    ...openIds.filter((id) => !pinnedSet.has(id)),
+  ];
   const parentsOfFile = file ? parents(file, files) : [];
   const canCreate = editable(space);
   const createSpace = can(me, "view") && can(me, "spaceCreate");
@@ -410,6 +417,11 @@ export default function Workspace({
     if (tabIds.join() !== openIds.join()) setTabs(openIds);
     localStorage.setItem(tabsKey, JSON.stringify(openIds));
   }, [tabsKey, tabIds, data.files, active]);
+  useEffect(() => {
+    const valid = pinnedIds.filter((id) => openIds.includes(id));
+    if (valid.join() !== pinnedIds.join()) setPinned(valid);
+    localStorage.setItem(pinnedKey, JSON.stringify(valid));
+  }, [pinnedKey, pinnedIds, openIds.join()]);
   useEffect(() => {
     localStorage.setItem(collapsedKey, JSON.stringify(folded));
   }, [folded, collapsedKey]);
@@ -468,9 +480,63 @@ export default function Workspace({
     navigate(destination?.space ?? sid, destination?.id || "", id === "mine");
   }
   function closeTab(id: string) {
-    const ids = openIds.filter((x) => x !== id);
+    const ids = orderedTabs.filter((x) => x !== id);
     setTabs(ids);
-    if (id === active) go(ids[Math.max(0, openIds.indexOf(id) - 1)] || "");
+    setPinned((cur) => cur.filter((x) => x !== id));
+    if (id === active) go(ids[Math.max(0, orderedTabs.indexOf(id) - 1)] || "");
+  }
+  function togglePin(id: string) {
+    setPinned((cur) =>
+      cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id],
+    );
+  }
+  function tabMenu(e: React.MouseEvent, id: string, f?: WorkspaceFile) {
+    const isPinned = pinnedSet.has(id);
+    const items: Command[] = [
+      {
+        icon: "push_pin",
+        label: isPinned ? "Открепить вкладку" : "Закрепить вкладку",
+        run: () => togglePin(id),
+      },
+      {
+        icon: "close",
+        label: "Закрыть вкладку",
+        run: () => closeTab(id),
+      },
+    ];
+    if (f) {
+      items.push({
+        icon: "link",
+        label: "Копировать ссылку",
+        run: () => copy(f),
+      });
+      if (f.role === "owner")
+        items.push({
+          icon: "person_add",
+          label: "Пригласить и настроить доступ",
+          run: () => share(f),
+        });
+      if (editable(f))
+        items.push({
+          icon: "edit",
+          label: "Переименовать",
+          run: () => manage({ action: "rename", file: f }),
+        });
+      if (canMove(f))
+        items.push({
+          icon: "drive_file_move",
+          label: "Переместить",
+          run: () => manage({ action: "move", file: f }),
+        });
+      if (f.role === "owner")
+        items.push({
+          icon: "delete",
+          label: "Удалить",
+          danger: true,
+          run: () => manage({ action: "delete", file: f }),
+        });
+    }
+    menuAt(e, items);
   }
   function visit(n: Notice) {
     const f = data.files.find((f) => f.id === n.file);
@@ -833,11 +899,15 @@ export default function Workspace({
     side: "before" | "after",
   ) {
     if (!sourceId || !targetId || sourceId === targetId) return;
-    const next = openIds.filter((id) => id !== sourceId);
+    if (pinnedSet.has(sourceId) !== pinnedSet.has(targetId)) return;
+    const next = orderedTabs.filter((id) => id !== sourceId);
     const targetIndex = next.indexOf(targetId);
     if (targetIndex < 0) return;
     next.splice(side === "before" ? targetIndex : targetIndex + 1, 0, sourceId);
     setTabs(next);
+    if (pinnedSet.has(sourceId)) {
+      setPinned(next.filter((id) => pinnedSet.has(id)));
+    }
   }
   function toggle(f: WorkspaceFile) {
     if (f.type !== "folder") {
@@ -1082,10 +1152,11 @@ export default function Workspace({
             }}
           />
           <div className="ws-tabs-scroll" ref={tabBar}>
-            {openIds.map((id) => {
+            {orderedTabs.map((id) => {
               const f = data.files.find((t) => t.id === id);
               const name = f?.name ?? "Мои задачи";
               const project = data.spaces.find((s) => s.id === f?.space);
+              const isPinned = pinnedSet.has(id);
               const dropSide = tabDrop?.id === id ? tabDrop.side : undefined;
               return (
                 <div
@@ -1093,6 +1164,7 @@ export default function Workspace({
                   className={
                     "ws-tab ws-line" +
                     (id === active ? " is-active" : "") +
+                    (isPinned ? " is-pinned" : "") +
                     (dropSide === "before" ? " is-drop-before" : "") +
                     (dropSide === "after" ? " is-drop-after" : "")
                   }
@@ -1104,6 +1176,11 @@ export default function Workspace({
                   }}
                   onDragOver={(e) => {
                     if (!e.dataTransfer.types.includes(tabMime)) return;
+                    if (
+                      draggingTab.current &&
+                      pinnedSet.has(draggingTab.current) !== isPinned
+                    )
+                      return;
                     const rect = e.currentTarget.getBoundingClientRect();
                     const side =
                       e.clientX < rect.left + rect.width / 2
@@ -1137,9 +1214,7 @@ export default function Workspace({
                     draggingTab.current = "";
                     setTabDrop(undefined);
                   }}
-                  onContextMenu={(e) => {
-                    if (f) options(e, f);
-                  }}
+                  onContextMenu={(e) => tabMenu(e, id, f)}
                   onAuxClick={(e) => {
                     if (e.button === 1) closeTab(id);
                   }}
@@ -1148,17 +1223,20 @@ export default function Workspace({
                     type="button"
                     className="ws-name"
                     aria-current={id === active ? "page" : undefined}
+                    aria-label={isPinned ? name : undefined}
                     title={project ? project.name + " / " + name : name}
                     onClick={() => go(id)}
                   >
                     <Icon name={f ? icons[f.type] : "task_alt"} size={16} />
-                    <span className="ws-label">{name}</span>
+                    {!isPinned && <span className="ws-label">{name}</span>}
                   </button>
-                  <Tool
-                    icon="close"
-                    label={"Закрыть · " + name}
-                    click={() => closeTab(id)}
-                  />
+                  {!isPinned && (
+                    <Tool
+                      icon="close"
+                      label={"Закрыть · " + name}
+                      click={() => closeTab(id)}
+                    />
+                  )}
                 </div>
               );
             })}
