@@ -9,7 +9,7 @@ Use this skill for direct endpoint calls and integration diagnostics. Start with
 
 Run `node scripts/tetsu.mjs GET me` relative to this skill. Pass paths without /api/. For a requested change, pipe a JSON object into `node scripts/tetsu.mjs PATCH tasks/UUID --apply`. The client accepts GET, POST, PATCH and DELETE. It prints JSON and exits nonzero on errors. Quote paths containing query parameters.
 
-Use GET users for memberOf, GET spaces for IDs and GET board only when joins across multiple collections are needed. Key creation, rotation and password changes require an interactive session, not a Bearer token. Do not send key or user provisioning responses to logs. User creation or reset returns a one-time temporary password. Only do this with a private delivery channel approved for the recipient.
+Use GET users for memberOf, GET spaces for IDs, GET files?space=UUID for workspace items, POST files/reorder for global file order, chat endpoints (GET/POST chat/SPACE_ID, POST chat/SPACE_ID/MSG_ID/react, DELETE chat/SPACE_ID/MSG_ID) and GET board only when joins across multiple collections are needed. Key creation, rotation and password changes require an interactive session, not a Bearer token. Do not send key or user provisioning responses to logs. User creation or reset returns a one-time temporary password. Only do this with a private delivery channel approved for the recipient.
 
 [HTTP reference](https://cryals.github.io/tatsu/api/)
 

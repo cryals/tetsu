@@ -11,7 +11,9 @@ Use this skill for workspace structure and tag taxonomy. GET spaces first. For t
 - Check existing tag names case-insensitively within the project. POST tags with space, name and optional color from 0 to 5. PATCH tags/UUID to rename. Do not delete and recreate to rename.
 - Before a deletion count the affected tasks and comments. Removing a tag strips it from all cards. The only remaining column or space cannot be deleted. A column must be empty. Deleting a space removes the entire board. Do not move unrelated cards to force deletion.
 
-For access requests check GET users and memberOf. Assigning permissions and access replaces those lists. Never broaden access to * to resolve a 403. [Board reference](https://cryals.github.io/tatsu/api/board/)
+- To reorder files, docs, boards or folders within a parent globally, POST files/reorder with space, parent (empty string for root) and the ordered ids array. Requires edit rights on that parent.
+- For space chat use GET chat/SPACE_ID, POST chat/SPACE_ID with text (rate-limited for non-admins), POST chat/SPACE_ID/MESSAGE_ID/react with emoji (one of ❤️, 👍, 👎, 🖕, 🦄) to toggle a reaction, and DELETE chat/SPACE_ID/MESSAGE_ID to remove a message (allowed for author, space owner, site admin or users with the chatDelete flag).
+- For access requests check GET users and memberOf. Assigning permissions and access replaces those lists. Never broaden access to * to resolve a 403. [Board reference](https://cryals.github.io/tatsu/api/board/)
 
 ## Execution boundary
 

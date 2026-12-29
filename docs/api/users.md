@@ -15,6 +15,7 @@ POST /api/users и PATCH /api/users/{id} принимают permissions (мас�
 | view | Просмотр доступных досок, необходим также для их изменения |
 | taskCreate, taskEdit, taskDelete | Создание, редактирование с перемещением, удаление карточек |
 | comments | Добавление комментариев, изменение и удаление собственных |
+| chatDelete | Удаление чужих сообщений в чате доступных пространств |
 | tagCreate, tagEdit, tagDelete | Создание, правка и удаление тегов |
 | columnCreate, columnEdit, columnDelete | Создание, правка и удаление колонок |
 | spaceCreate, spaceEdit, spaceDelete | Создание, правка и удаление пространств |
