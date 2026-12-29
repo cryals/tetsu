@@ -396,7 +396,7 @@ function snapshot(u: User) {
       if (spaces.has(m.space!) && m.author) participants.add(m.author);
     }
     for (const d of of("documents")) {
-      if (!fileIds.has(d.id)) continue;
+      if (!fileIds.has(d.file!)) continue;
       const threads = (d as Stored & { threads?: { replies?: { author?: string }[] }[] }).threads;
       for (const th of threads ?? []) {
         for (const r of th.replies ?? []) {
