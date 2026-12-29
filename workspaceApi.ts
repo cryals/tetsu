@@ -417,8 +417,7 @@ export function workspace(
       .filter(
         (user) =>
           user.id !== req.user.id &&
-          !!user.login &&
-          hasMention(text, user.login) &&
+          text.includes("@" + user.login) &&
           rights(data, user, r).role !== "none",
       )
       .map((user) =>
