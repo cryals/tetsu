@@ -530,11 +530,39 @@
 .ws-chat {
   display: flex;
   flex-direction: column;
+  position: relative;
   border-top: 1px solid var(--swk-border-default);
   flex-shrink: 0;
 }
 .ws-chat.is-open {
-  height: clamp(170px, 30dvh, 350px);
+  height: min(var(--ws-chat-h, 260px), 72dvh);
+}
+.ws-chat-resizer {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 6;
+  touch-action: none;
+}
+.ws-chat-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.ws-chat-resizer:hover::after,
+.ws-chat.is-resizing .ws-chat-resizer::after {
+  background: var(--swk-primary-top);
+}
+.ws-chat.is-resizing {
+  user-select: none;
 }
 .ws-chat-head {
   padding: var(--swk-space-6) var(--swk-space-8);
@@ -670,8 +698,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: "Noto Color Emoji", sans-serif;
-  font-size: 14px;
+  font-family: "Fluent Emoji Color", sans-serif;
+  font-size: 15px;
   line-height: 1;
 }
 .ws-react-count {
@@ -707,8 +735,8 @@
   border: 0;
   background: transparent;
   cursor: pointer;
-  font-family: "Noto Color Emoji", var(--swk-font-sans);
-  font-size: 18px;
+  font-family: "Fluent Emoji Color", var(--swk-font-sans);
+  font-size: 19px;
   line-height: 1;
   padding: 4px;
   border-radius: 999px;

@@ -245,6 +245,18 @@ export function AccessPanel({
 
 const REACTIONS = ["❤️", "👍", "👎", "🖕", "🦄"] as const;
 
+const DEFAULT_CHAT_HEIGHT = 260;
+const MIN_CHAT_HEIGHT = 150;
+const maxChatHeight = () => Math.max(MIN_CHAT_HEIGHT, Math.round(innerHeight * 0.72));
+const clampChatHeight = (h: number) =>
+  Math.max(MIN_CHAT_HEIGHT, Math.min(maxChatHeight(), Math.round(h)));
+function getChatHeight() {
+  const saved = Number(localStorage.chatHeight);
+  return Number.isFinite(saved) && saved >= MIN_CHAT_HEIGHT
+    ? clampChatHeight(saved)
+    : DEFAULT_CHAT_HEIGHT;
+}
+
 export function Chat({
   space,
   users,
@@ -259,6 +271,8 @@ export function Chat({
   const [messages, display] = useState<ChatMessage[]>();
   const [text, change] = useState("");
   const [expanded, toggle] = useState(localStorage.chatHidden !== "1");
+  const [chatHeight, setChatHeight] = useState(getChatHeight);
+  const [resizingChat, setResizingChat] = useState(false);
   const [busy, working] = useState(false);
   const [cooldown, setCooldown] = useState(false);
   const [error, fail] = useState("");
@@ -366,8 +380,55 @@ export function Chat({
       fail((e as Error).message);
     }
   }
+  function startChatResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || !expanded) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = chatHeight;
+    setResizingChat(true);
+    let current = startHeight;
+    const move = (ev: PointerEvent) => {
+      current = clampChatHeight(startHeight + (startY - ev.clientY));
+      setChatHeight(current);
+    };
+    const up = () => {
+      setResizingChat(false);
+      localStorage.chatHeight = String(current);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
   return (
-    <section className={"ws-chat" + (expanded ? " is-open" : "")}>
+    <section
+      className={
+        "ws-chat" +
+        (expanded ? " is-open" : "") +
+        (resizingChat ? " is-resizing" : "")
+      }
+      style={
+        expanded
+          ? ({ "--ws-chat-h": chatHeight + "px" } as React.CSSProperties)
+          : undefined
+      }
+    >
+      {expanded && (
+        <div
+          className="ws-chat-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Изменить высоту чата"
+          title="Потяните вверх или вниз, чтобы изменить высоту (двойной клик - сброс)"
+          onPointerDown={startChatResize}
+          onDoubleClick={() => {
+            setChatHeight(DEFAULT_CHAT_HEIGHT);
+            localStorage.chatHeight = String(DEFAULT_CHAT_HEIGHT);
+          }}
+        />
+      )}
       <button
         type="button"
         className="ws-chat-head"

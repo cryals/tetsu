@@ -1,6 +1,6 @@
 :root {
-  --swk-font-sans: "Inter Variable", "Noto Color Emoji", sans-serif;
-  --swk-font-mono: "JetBrains Mono Variable", "Noto Color Emoji", monospace;
+  --swk-font-sans: "Inter Variable", "Fluent Emoji Color", sans-serif;
+  --swk-font-mono: "JetBrains Mono Variable", "Fluent Emoji Color", monospace;
 }
 body {
   margin: 0;
