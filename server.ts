@@ -376,6 +376,35 @@ function snapshot(u: User) {
   const tasks = of("tasks").filter((t) => fileIds.has(t.board!));
   const taskIds = new Set(tasks.map((t) => t.id));
   const tagIds = new Set(tasks.flatMap((t) => t.tags ?? []));
+  const participants = new Set<string>();
+  if (!u.admin) {
+    for (const s of memberSpaces) {
+      if (s.owner) participants.add(s.owner);
+      for (const id of Object.keys(s.grants ?? {})) participants.add(id);
+    }
+    for (const f of files) {
+      if (f.owner) participants.add(f.owner);
+      for (const id of Object.keys(f.grants ?? {})) participants.add(id);
+    }
+    for (const t of tasks) {
+      for (const id of t.assignees ?? []) participants.add(id);
+    }
+    for (const c of of("comments")) {
+      if (taskIds.has(c.task!) && c.author) participants.add(c.author);
+    }
+    for (const m of of("chat")) {
+      if (spaces.has(m.space!) && m.author) participants.add(m.author);
+    }
+    for (const d of of("documents")) {
+      if (!fileIds.has(d.id)) continue;
+      const threads = (d as Stored & { threads?: { replies?: { author?: string }[] }[] }).threads;
+      for (const th of threads ?? []) {
+        for (const r of th.replies ?? []) {
+          if (r.author) participants.add(r.author);
+        }
+      }
+    }
+  }
   const users = of("users").flatMap((x) => {
     const memberOf = memberSpaces
       .filter((s) => rights(data, x, s).role !== "none")
@@ -383,7 +412,7 @@ function snapshot(u: User) {
     const shared = files.filter((f) => rights(data, x, f).role !== "none");
     const boardIds = shared.filter((f) => f.type === "board").map((f) => f.id);
     if (u.admin || x.id === u.id) return [{ ...pub(x), memberOf, boardIds }];
-    if (x.admin) return [];
+    if (x.admin && !participants.has(x.id)) return [];
     return memberOf.length || shared.length
       ? [{ id: x.id, login: x.login, disabled: x.disabled, memberOf, boardIds }]
       : [];

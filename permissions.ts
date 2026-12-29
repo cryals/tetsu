@@ -32,8 +32,9 @@ export function can(u: Access, flag: Flag) {
 }
 export function canAt(u: Access, flag: Flag, target?: Scope) {
   if (!target || !can(u, "view") || target.role === "none") return false;
-  if (u.admin || target.role === "owner" || flag === "view") return true;
+  if (u.admin || flag === "view") return true;
   if (target.legacy) return can(u, flag);
+  if (target.role === "owner") return true;
   if (flag === "spaceEdit" || flag === "spaceDelete") return false;
   if (flag === "chatDelete") return can(u, "chatDelete");
   return (

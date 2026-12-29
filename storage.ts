@@ -133,7 +133,9 @@ export async function openStore(dir: string, config: PoolOptions | null) {
       return JSON.parse(
         String(
           db
-            .prepare("SELECT body FROM items WHERE id=? AND id LIKE 'log:%'")
+            .prepare(
+              "SELECT body FROM items WHERE id=? AND id LIKE 'log:%' AND body IS NOT NULL",
+            )
             .get(id)?.body || "null",
         ),
       );
@@ -141,7 +143,7 @@ export async function openStore(dir: string, config: PoolOptions | null) {
     const maxScan = visible ? cappedOffset + 5000 : 50;
     const matching = db
       .prepare(
-        `SELECT body FROM items WHERE id LIKE 'log:%'
+        `SELECT body FROM items WHERE id LIKE 'log:%' AND body IS NOT NULL
       AND (? IS NULL OR json_extract(body,'$.space') IN (SELECT value FROM json_each(?))) AND (?='' OR json_extract(body,'$.category')=?)
       AND (?='' OR instr(json_extract(body,'$.search'),?)>0)
       ORDER BY json_extract(body,'$.at') DESC,id DESC LIMIT ? OFFSET ?`,
@@ -176,15 +178,22 @@ export async function openStore(dir: string, config: PoolOptions | null) {
     if (!pool) return;
     running = (async () => {
       let rows: ReturnType<typeof pending.all>;
+      let prunedLogs = false;
       while ((rows = pending.all()).length) {
+        if (rows.some((r) => String(r.id).startsWith("log:") && r.body === null))
+          prunedLogs = true;
         await pool!.query(
           "INSERT INTO board_items (id,body) VALUES ? ON DUPLICATE KEY UPDATE body=VALUES(body)",
           [rows.map((r) => [r.id, r.body])],
         );
         transaction(() => rows.forEach((r) => ack.run(r.id, r.seq)));
       }
-      await pool!.query("DELETE FROM board_items WHERE id LIKE 'log:%' AND body IS NULL");
-      purgeAckedLogTombstones.run();
+      if (prunedLogs) {
+        await pool!.query(
+          "DELETE FROM board_items WHERE id LIKE 'log:%' AND body IS NULL",
+        );
+        purgeAckedLogTombstones.run();
+      }
     })();
     try {
       await running;
